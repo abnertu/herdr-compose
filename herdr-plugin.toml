@@ -1,0 +1,20 @@
+id = "herdr-compose"
+name = "Worktree services"
+version = "0.1.0"
+min_herdr_version = "0.9.0"
+description = "Run one Process Compose instance for each Git worktree"
+platforms = ["linux"]
+
+[[events]]
+on = "worktree.created"
+command = ["python3", "pcw", "herdr", "worktree.created"]
+
+[[events]]
+on = "worktree.removed"
+command = ["python3", "pcw", "herdr", "worktree.removed"]
+
+[[actions]]
+id = "dev"
+title = "Open Neovim and the services"
+contexts = ["workspace"]
+command = ["python3", "pcw", "herdr", "dev"]

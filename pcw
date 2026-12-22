@@ -1,0 +1,478 @@
+#!/usr/bin/env python3
+"""Give each Git worktree its own Process Compose instance and ports."""
+
+import argparse
+import contextlib
+import errno
+import fcntl
+import hashlib
+import json
+import os
+import shlex
+import signal
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+PORTS = range(21000, 27000)
+BLOCK = 10
+SOCKET_LIMIT = 107
+SETTLE = 2
+CONFIG_NAMES = ["process-compose.yml", "process-compose.yaml"]
+OVERRIDE_NAMES = ["process-compose.override.yml", "process-compose.override.yaml"]
+# These settings of the caller would select another instance or hide this one.
+FOREIGN_SETTINGS = ["PC_ADDRESS", "PC_CONFIG_FILES", "PC_LOG_FILE", "PC_NO_SERVER", "PC_PORT_NUM"]
+
+
+class Failure(Exception):
+    pass
+
+
+# Records
+
+
+def state_dir():
+    base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
+    path = Path(base) / "pcw"
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return path
+
+
+def socket_dir():
+    if runtime := os.environ.get("XDG_RUNTIME_DIR"):
+        return Path(runtime) / "pcw"
+    return Path(f"/tmp/pcw-{os.getuid()}")
+
+
+def make_private(path):
+    path.mkdir(mode=0o700, exist_ok=True)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise Failure(f"{path} must be a directory that only this user can access")
+
+
+def instance_id(worktree):
+    return hashlib.sha256(os.fsencode(worktree)).hexdigest()[:16]
+
+
+def record_file(worktree):
+    return state_dir() / f"{instance_id(worktree)}.json"
+
+
+def log_file(record):
+    return state_dir() / f"{record['id']}.log"
+
+
+def load(worktree):
+    try:
+        record = json.loads(record_file(worktree).read_text())
+    except FileNotFoundError:
+        return None
+    if record["path"] != str(worktree):
+        raise Failure(f"{worktree} and {record['path']} have the same instance ID")
+    return record
+
+
+def records():
+    found = []
+    for file in state_dir().glob("*.json"):
+        with contextlib.suppress(FileNotFoundError):
+            found.append(json.loads(file.read_text()))
+    return found
+
+
+@contextlib.contextmanager
+def lock(name):
+    path = state_dir() / f"{name}.lock"
+    with path.open("w") as file:
+        fcntl.flock(file, fcntl.LOCK_EX)
+        yield
+
+
+def is_free(port):
+    """True if no program listens on the port, on any local address."""
+    try:
+        with socket.socket(socket.AF_INET6) as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+            probe.bind(("::", port))
+            return True
+    except OSError as error:
+        if error.errno == errno.EADDRINUSE:
+            return False
+    with socket.socket() as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("0.0.0.0", port))
+            return True
+        except OSError:
+            return False
+
+
+def allocate(worktree):
+    """Return the record of the worktree. Make it if necessary."""
+    with lock("registry"):
+        if record := load(worktree):
+            return record
+        path = socket_dir() / f"{instance_id(worktree)}.sock"
+        make_private(path.parent)
+        if len(os.fsencode(path)) > SOCKET_LIMIT:
+            raise Failure(f"the socket path is longer than {SOCKET_LIMIT} bytes: {path}")
+        used = {record["port"] for record in records()}
+        for port in range(PORTS.start, PORTS.stop, BLOCK):
+            if port not in used and all(is_free(port + n) for n in range(BLOCK)):
+                break
+        else:
+            raise Failure("no free block of ports; run `pcw prune`")
+        record = {
+            "id": instance_id(worktree),
+            "path": str(worktree),
+            "port": port,
+            "socket": str(path),
+        }
+        file = record_file(worktree)
+        draft = file.with_suffix(".tmp")
+        draft.write_text(json.dumps(record))
+        draft.replace(file)
+        return record
+
+
+def ports(record):
+    return {f"PCW_PORT_{n}": str(record["port"] + n) for n in range(BLOCK)}
+
+
+def environment(record):
+    env = {key: value for key, value in os.environ.items() if key not in FOREIGN_SETTINGS}
+    env.update(ports(record), PC_SOCKET_PATH=record["socket"])
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    if not (config / "process-compose").exists():
+        # Without a directory, each Process Compose command prints a warning.
+        fallback = state_dir() / "process-compose"
+        fallback.mkdir(exist_ok=True)
+        env.setdefault("PROC_COMP_CONFIG", str(fallback))
+    return env
+
+
+# Instances
+
+
+def daemon(record):
+    """The PID of the daemon that answers on the socket, or None."""
+    with socket.socket(socket.AF_UNIX) as client:
+        try:
+            client.connect(record["socket"])
+        except OSError:
+            return None
+        peer = client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+        return struct.unpack("3i", peer)[0]
+
+
+def is_running(record):
+    return daemon(record) is not None
+
+
+def is_abandoned(record):
+    """True if the worktree is gone, or if a new one replaced it at the same path."""
+    try:
+        now = os.stat(record["path"])
+    except FileNotFoundError:
+        return True
+    pid = daemon(record)
+    if pid is None:
+        return False
+    try:
+        return not os.path.samestat(os.stat(f"/proc/{pid}/cwd"), now)
+    except FileNotFoundError:
+        return False
+
+
+def client(record, *args, timeout=30):
+    return subprocess.run(
+        ["process-compose", *args],
+        env=environment(record),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def leftovers(record):
+    """Processes that descend from a daemon of this instance."""
+    mark = f"PCW_INSTANCE={record['id']}".encode()
+    found = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit() or int(entry.name) == os.getpid():
+            continue
+        # Other users' processes and processes that just ended cannot be read.
+        with contextlib.suppress(OSError):
+            if mark in (entry / "environ").read_bytes().split(b"\0"):
+                found.append(int(entry.name))
+    return found
+
+
+def reap(record):
+    for number, patience in [(signal.SIGTERM, 5), (signal.SIGKILL, 5)]:
+        deadline = time.monotonic() + patience
+        pids = leftovers(record)
+        for pid in pids:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, number)
+        while pids and time.monotonic() < deadline:
+            time.sleep(0.05)
+            pids = leftovers(record)
+        if not pids:
+            return
+    raise Failure(f"these processes do not stop: {pids}")
+
+
+def project_files(root):
+    """The options that select the project. Without them, 1.124 prefers compose.yaml."""
+    files = []
+    for names in (CONFIG_NAMES, OVERRIDE_NAMES):
+        if found := next((name for name in names if (root / name).is_file()), None):
+            files += ["-f", found]
+        elif names is CONFIG_NAMES:
+            raise Failure(f"{root} has no process-compose.yaml")
+    return files
+
+
+def start(record, files):
+    reap(record)
+    # XDG_RUNTIME_DIR is empty after a new login, so check the directory each time.
+    make_private(Path(record["socket"]).parent)
+    log = log_file(record)
+    result = subprocess.run(
+        # Without --keep-project, the daemon ends with its last process, and the
+        # reason for a failure is lost.
+        ["process-compose", "up", "-D", "--keep-project", *files, "-L", log],
+        cwd=record["path"],
+        env=environment(record) | {"PCW_INSTANCE": record["id"]},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode:
+        reap(record)
+        raise Failure(f"Process Compose did not start; see {log}\n{result.stderr.strip()}")
+
+
+def blockers(record):
+    """Why each process is not ready, by name, or None if the instance does not answer."""
+    try:
+        result = client(record, "process", "list", "-o", "json")
+    except subprocess.TimeoutExpired:
+        return None
+    if result.returncode:
+        return None
+    found = {}
+    for process in json.loads(result.stdout) or []:
+        status = process["status"]
+        if status in ("Disabled", "Foreground", "Scheduled"):
+            continue
+        if process["has_ready_probe"]:
+            if process["is_ready"] != "Ready" or status not in ("Running", "Launched"):
+                found[process["name"]] = f"{status}, not ready"
+        elif status != "Completed":
+            found[process["name"]] = f"{status}, no readiness probe"
+        elif process["exit_code"]:
+            found[process["name"]] = f"{status}, exit status {process['exit_code']}"
+    return found
+
+
+def is_final(reason):
+    return reason.startswith(("Completed", "Error", "Skipped"))
+
+
+def wait_until_ready(record, timeout):
+    now = time.monotonic()
+    deadline = now + timeout
+    failed_since = {}
+    while True:
+        waiting = blockers(record)
+        if waiting is None and not is_running(record):
+            raise Failure("the instance stopped before it was ready")
+        if waiting == {}:
+            return
+        now = time.monotonic()
+        # A restart also shows a final state, but only for a moment.
+        failed_since = {
+            name: failed_since.get(name, now)
+            for name, reason in (waiting or {}).items()
+            if is_final(reason)
+        }
+        failed = any(now - since >= SETTLE for since in failed_since.values())
+        if failed or now >= deadline:
+            reasons = "".join(f"  {name}: {reason}\n" for name, reason in (waiting or {}).items())
+            raise Failure(
+                f"{'a process failed' if failed else f'not ready after {timeout:g} seconds'}:\n"
+                f"{reasons or '  no answer from the instance\n'}"
+                "The instance still runs. Read `pcw pc process logs NAME`, or stop it with `pcw down`."
+            )
+        time.sleep(0.2)
+
+
+def stop(worktree):
+    with lock(instance_id(worktree)):
+        record = load(worktree)
+        if not record:
+            return False
+        if is_running(record):
+            # reap() stops what an unresponsive daemon leaves.
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                client(record, "down", timeout=60)
+        reap(record)
+        for file in (Path(record["socket"]), log_file(record)):
+            file.unlink(missing_ok=True)
+        with lock("registry"):
+            record_file(worktree).unlink()
+        return True
+
+
+# Commands
+
+
+def current_worktree():
+    result = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    if result.returncode:
+        raise Failure("the current directory is not in a Git worktree")
+    return Path(result.stdout.rstrip("\n")).resolve()
+
+
+def command_up(args):
+    worktree = current_worktree()
+    files = project_files(worktree)
+    with lock(instance_id(worktree)):
+        record = allocate(worktree)
+        if not is_running(record) or is_abandoned(record):
+            start(record, files)
+    wait_until_ready(record, args.timeout)
+    for name, value in ports(record).items():
+        print(f"{name}={value}")
+
+
+def command_down(args):
+    worktree = args.worktree.resolve() if args.worktree else current_worktree()
+    if not stop(worktree):
+        print(f"pcw: {worktree} has no instance", file=sys.stderr)
+
+
+def execute(command, record):
+    try:
+        os.execvpe(command[0], command, environment(record))
+    except OSError as error:
+        raise Failure(f"{command[0]}: {error.strerror}") from error
+
+
+def command_run(args):
+    command = args.command[1:] if args.command[:1] == ["--"] else args.command
+    if not command:
+        raise Failure("give a command: pcw run -- CMD")
+    execute(command, allocate(current_worktree()))
+
+
+def command_pc(args):
+    # These forms would start a second instance.
+    if not args.arguments or args.arguments[0] in ("up", "run") or args.arguments[0].startswith("-"):
+        raise Failure("give a client command, such as `pcw pc process list`")
+    record = load(current_worktree())
+    if not record or not is_running(record) or is_abandoned(record):
+        raise Failure("no instance runs in this worktree; run `pcw up`")
+    execute(["process-compose", *args.arguments], record)
+
+
+def command_prune(args):
+    for record in records():
+        if is_abandoned(record) and stop(Path(record["path"])):
+            print(record["path"])
+
+
+# Herdr plugin
+
+
+def herdr(*args):
+    result = subprocess.run(
+        [os.environ.get("HERDR_BIN_PATH", "herdr"), *args], capture_output=True, text=True
+    )
+    if result.returncode:
+        raise Failure(f"herdr {' '.join(args)}: {result.stderr.strip() or result.stdout.strip()}")
+    return json.loads(result.stdout)["result"] if result.stdout.strip() else {}
+
+
+def open_tab(workspace, worktree, label, command, *options):
+    tab = herdr("tab", "create", "--workspace", workspace, "--cwd", worktree, "--label", label, *options)
+    pane = tab["root_pane"]["pane_id"]
+    herdr("pane", "run", pane, command)
+    return pane
+
+
+def command_herdr(args):
+    this = shlex.quote(str(Path(__file__).resolve()))
+    if args.event == "dev":
+        context = json.loads(os.environ["HERDR_PLUGIN_CONTEXT_JSON"])
+        worktree = (context.get("worktree") or {}).get("checkout_path") or context["workspace_cwd"]
+        pane = open_tab(context["workspace_id"], worktree, "dev", "nvim", "--focus")
+        # A split to the bottom is too low for the process list of the TUI.
+        split = herdr("pane", "split", pane, "--direction", "right", "--cwd", worktree)
+        herdr("pane", "run", split["pane"]["pane_id"], f"{this} up; {this} pc attach")
+        return
+
+    data = json.loads(os.environ["HERDR_PLUGIN_EVENT_JSON"])["data"]
+    worktree = data["worktree"]["path"]
+    if args.event == "worktree.removed":
+        stop(Path(worktree).resolve())
+        return
+    # Only the local config counts: a branch cannot change it.
+    setting = subprocess.run(
+        ["git", "-C", worktree, "config", "--local", "--type=bool", "pcw.autostart"],
+        capture_output=True,
+        text=True,
+    )
+    if setting.stdout.strip() == "true":
+        open_tab(data["workspace"]["workspace_id"], worktree, "services", f"{this} up", "--no-focus")
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="pcw", description=__doc__)
+    commands = parser.add_subparsers(required=True, metavar="COMMAND")
+
+    up = commands.add_parser("up", help="start the instance and wait until it is ready")
+    up.add_argument("--timeout", type=float, default=120, metavar="S", help="default: %(default)s")
+    up.set_defaults(action=command_up)
+
+    down = commands.add_parser("down", help="stop the instance and release its ports")
+    down.add_argument("--worktree", type=Path, metavar="PATH", help="default: the current worktree")
+    down.set_defaults(action=command_down)
+
+    run = commands.add_parser("run", help="run a command with the ports of the worktree")
+    run.add_argument("command", nargs=argparse.REMAINDER, metavar="-- CMD")
+    run.set_defaults(action=command_run)
+
+    pc = commands.add_parser("pc", help="run a Process Compose client command", add_help=False)
+    pc.add_argument("arguments", nargs=argparse.REMAINDER, metavar="ARGS")
+    pc.set_defaults(action=command_pc)
+
+    prune = commands.add_parser("prune", help="stop the instances of removed worktrees")
+    prune.set_defaults(action=command_prune)
+
+    plugin = commands.add_parser("herdr", help="entry point of the Herdr plugin")
+    plugin.add_argument("event", choices=["worktree.created", "worktree.removed", "dev"])
+    plugin.set_defaults(action=command_herdr)
+
+    args = parser.parse_args()
+    try:
+        args.action(args)
+    except Failure as failure:
+        sys.exit(f"pcw: {failure}")
+    except FileNotFoundError as error:
+        sys.exit(f"pcw: {error.filename}: not found")
+    except KeyboardInterrupt:
+        sys.exit(130)
+
+
+if __name__ == "__main__":
+    main()
