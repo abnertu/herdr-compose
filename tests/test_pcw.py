@@ -254,8 +254,7 @@ class ApiAccess(IsolatedCase):
     def test_the_api_needs_the_token_and_listens_on_loopback(self):
         tree = self.worktree("a")
         self.up(tree)
-        lines = (line.partition("=") for line in self.environment(tree).stdout.splitlines())
-        port = {name: value for name, _, value in lines}["PC_PORT_NUM"]
+        port = self.api_port(tree)
 
         with self.assertRaises(urllib.error.HTTPError) as refusal:
             urllib.request.urlopen(f"http://127.0.0.1:{port}/processes", timeout=5)
@@ -266,6 +265,39 @@ class ApiAccess(IsolatedCase):
         rows = [line.split() for line in table.splitlines() if "LISTENING" in line]
         listeners = [row[1] for row in rows if row[1].endswith(f":{port}")]
         self.assertEqual(listeners, [f"127.0.0.1:{port}"])
+
+    def test_a_taken_api_port_is_skipped_or_named(self):
+        tree = self.worktree("a")
+        port = self.api_port(tree)
+        with socket.create_server(("127.0.0.1", port)):
+            result = self.pcw("up", cwd=tree)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(f"another program uses the API port {port}", result.stderr)
+
+            self.pcw("down", cwd=tree)
+            self.assertNotEqual(self.api_port(tree), port)
+        self.up(tree)
+
+    def api_port(self, tree):
+        lines = (line.partition("=") for line in self.environment(tree).stdout.splitlines())
+        return int({name: value for name, _, value in lines}["PC_PORT_NUM"])
+
+
+@unittest.skipUnless(WINDOWS, "Linux finds programs without pcw")
+class ProgramLookup(IsolatedCase):
+    def test_run_finds_a_batch_file(self):
+        (self.base / "tool.cmd").write_text("@exit /b 7\n")
+        self.env["PATH"] = f"{self.base};{self.env['PATH']}"
+        self.assertEqual(self.pcw("run", "--", "tool", cwd=self.repo).returncode, 7)
+        self.pcw("down", cwd=self.repo)
+
+    def test_up_names_a_missing_process_compose(self):
+        directories = self.env["PATH"].split(";")
+        self.env["PATH"] = ";".join(
+            path for path in directories if not (Path(path) / "process-compose.exe").exists()
+        )
+        result = self.pcw("up", cwd=self.worktree("a"))
+        self.assertEqual(result.stderr.strip(), "pcw: process-compose: not found")
 
 
 def remove_worktree(case, tree):

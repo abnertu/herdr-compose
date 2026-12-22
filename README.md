@@ -31,7 +31,7 @@ mkdir -p ~/.local/bin
 ln -s "$PWD/pcw" ~/.local/bin/pcw
 ```
 
-On Windows, clone the repo in PowerShell. Then add a `pcw.cmd` in a directory that is on your `PATH`:
+On Windows, clone the repo in PowerShell. Then put a `pcw.cmd` in a directory on your `PATH`:
 
 ```powershell
 git clone https://github.com/abnertu/herdr-compose.git
@@ -39,7 +39,10 @@ cd herdr-compose
 $bin = "$HOME\.local\bin"
 New-Item -ItemType Directory -Force $bin
 Set-Content "$bin\pcw.cmd" "@python `"$PWD\pcw`" %*"
+$env:Path += ";$bin"
 ```
+
+The last line is only for the current terminal. Add the directory to your user `PATH` in the Windows settings.
 
 To use the plugin, link the checkout:
 
@@ -90,7 +93,7 @@ herdr plugin link "$PWD"
    In PowerShell:
 
    ```powershell
-   pcw run -- pwsh -c 'curl.exe "http://127.0.0.1:$env:PCW_PORT_0/"'
+   pcw run -- powershell -c 'curl.exe "http://127.0.0.1:$env:PCW_PORT_0/"'
    ```
 
 On Windows, the command of the example is `python` in place of `python3`.
@@ -151,6 +154,8 @@ pcw down
 ```
 
 If you forget this, the removal fails, but Git no longer knows the worktree. Run `pcw prune`, and then delete the empty directory.
+
+The plugin needs PowerShell as the shell of new panes, which is the Herdr default.
 
 The API of each instance listens on `127.0.0.1`, on a port from 27000 to 27599. It needs a token that only `pcw` supplies.
 

@@ -87,6 +87,16 @@ class RemoveCleansUp(PluginCase):
         self.assert_released(ports)
 
 
+@unittest.skipUnless(WINDOWS, "RemoveCleansUp covers this on Linux")
+class RemoveReleasesPorts(PluginCase):
+    def test_the_ports_of_a_worktree_without_services_are_free_again(self):
+        workspace, _, tree = self.create("a")
+        ports = self.ports(self.environment(tree).stdout)
+        self.herdr("worktree", "remove", "--workspace", workspace, "--force")
+        self.wait_for_command("worktree.removed")
+        self.assert_released(ports)
+
+
 class OutlivesPane(PluginCase):
     def test_services_survive_the_pane_that_started_them(self):
         _, _, tree = self.create("a")

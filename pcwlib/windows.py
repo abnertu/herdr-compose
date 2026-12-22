@@ -1,6 +1,8 @@
 """Windows: a loopback port with a token for the API, and a job for the processes."""
 
 import contextlib
+import errno
+import hashlib
 import msvcrt
 import os
 import secrets
@@ -97,7 +99,9 @@ def client_settings(record):
 
 
 def job_name(record):
-    return rf"Global\pcw-{record['id']}"
+    # All users share these names, but the token path differs for each user.
+    user_and_instance = hashlib.sha256(record["endpoint"]["token"].encode()).hexdigest()[:16]
+    return rf"Global\pcw-{user_and_instance}"
 
 
 def identity_file(record, state):
@@ -128,12 +132,13 @@ def start(record, command, env, state):
     if not wait_until(lambda: not answers(port), 5):
         raise Failure(f"another program uses the API port {port}; run `pcw down`, then `pcw up`")
 
+    program = find_program(command[0], env)
     identity_file(record, state).write_text(worktree_identity(record) or "")
     output = output_file(record, state)
 
     with output.open("w") as file:
         supervisor = subprocess.Popen(
-            [sys.executable, job.__file__, job_name(record), *command, "-t=false"],
+            [sys.executable, job.__file__, job_name(record), program, *command[1:], "-t=false"],
             cwd=record["path"],
             env=env,
             stdin=subprocess.DEVNULL,
@@ -198,12 +203,17 @@ def forget(record, state):
 # Commands
 
 
+def find_program(name, env):
+    # CreateProcess finds only .exe files, but many tools, such as npm, are .cmd files.
+    program = shutil.which(name, path=env.get("PATH"))
+    if not program:
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), name)
+    return program
+
+
 def execute(command, env):
     """Run the command and exit with its status. Windows cannot replace a process."""
-    # CreateProcess finds only .exe files, but many tools, such as npm, are .cmd files.
-    program = shutil.which(command[0], path=env.get("PATH"))
-    if not program:
-        raise Failure(f"{command[0]}: not found")
+    program = find_program(command[0], env)
 
     # Ctrl+C reaches both processes. Only the command decides what it means.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -211,6 +221,6 @@ def execute(command, env):
 
 
 def pane_command(script, *args):
-    """The text that runs pcw in a Herdr pane, where the shell is PowerShell."""
+    """The text that runs pcw in a Herdr pane, which needs PowerShell as its shell."""
     words = [sys.executable, str(script), *args]
     return "& " + " ".join("'" + word.replace("'", "''") + "'" for word in words)
