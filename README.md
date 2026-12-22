@@ -2,6 +2,7 @@
 
 Run separate development services for each Git worktree, so that parallel coding agents do not collide.
 
+[![Validate](https://github.com/abnertu/herdr-compose/actions/workflows/validate.yml/badge.svg)](https://github.com/abnertu/herdr-compose/actions/workflows/validate.yml)
 [![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 
 ## What it does
@@ -9,19 +10,19 @@ Run separate development services for each Git worktree, so that parallel coding
 - `pcw` gives each worktree its own [Process Compose](https://github.com/F1bonacc1/process-compose) instance and a block of 10 ports.
 - The current directory selects the instance, so you and your agents use the same commands in each worktree.
 - `pcw up` returns when all services are ready. If a service fails, it names the service and the reason.
-- A [Herdr](https://herdr.dev/) plugin can start the services when Herdr creates a worktree. It stops them when Herdr removes the worktree.
+- A [Herdr](https://herdr.dev/) plugin can start the services when Herdr creates a worktree. On Linux, it stops them when Herdr removes the worktree.
 
 ## Install
 
 Requirements:
 
-- Linux.
+- Linux or Windows.
 - [Python](https://www.python.org/) 3.12 or later.
 - [Process Compose](https://f1bonacc1.github.io/process-compose/installation/). The tests use 1.124.0.
 - Optional: [Herdr](https://herdr.dev/tui/docs/install/) 0.9 or later, for the plugin. The tests use 0.9.5.
-- Optional: [Neovim](https://neovim.io/), for the `dev` action of the plugin.
+- Optional: [Neovim](https://neovim.io/), for the development tab of the plugin.
 
-Clone the repo, and put `pcw` on your `PATH`:
+On Linux, clone the repo, and put `pcw` on your `PATH`:
 
 ```bash
 git clone https://github.com/abnertu/herdr-compose.git
@@ -30,7 +31,17 @@ mkdir -p ~/.local/bin
 ln -s "$PWD/pcw" ~/.local/bin/pcw
 ```
 
-To use the plugin, start Herdr and link the checkout:
+On Windows, clone the repo in PowerShell. Then add a `pcw.cmd` in a directory that is on your `PATH`:
+
+```powershell
+git clone https://github.com/abnertu/herdr-compose.git
+cd herdr-compose
+$bin = "$HOME\.local\bin"
+New-Item -ItemType Directory -Force $bin
+Set-Content "$bin\pcw.cmd" "@python `"$PWD\pcw`" %*"
+```
+
+To use the plugin, link the checkout:
 
 ```bash
 herdr plugin link "$PWD"
@@ -52,6 +63,7 @@ herdr plugin link "$PWD"
            port: "${PCW_PORT_0}"
            path: /
          period_seconds: 1
+         failure_threshold: 30
    ```
 
 2. Commit the file, so that each new worktree contains it.
@@ -75,7 +87,16 @@ herdr plugin link "$PWD"
    pcw run -- sh -c 'curl "http://127.0.0.1:$PCW_PORT_0/"'
    ```
 
+   In PowerShell:
+
+   ```powershell
+   pcw run -- pwsh -c 'curl.exe "http://127.0.0.1:$env:PCW_PORT_0/"'
+   ```
+
+On Windows, the command of the example is `python` in place of `python3`.
+
 Each long-running service needs a readiness probe. Without one, `pcw up` fails after its timeout. A process that ends with exit status 0 needs no probe.
+Process Compose stops a service after `failure_threshold` failed probes. The default is 3, so allow for a slow start.
 
 ### Commands
 
@@ -85,7 +106,7 @@ Each long-running service needs a readiness probe. Without one, `pcw up` fails a
 | `pcw down [--worktree PATH]` | Stop the services and release the ports. |
 | `pcw run -- CMD` | Run a command with the ports in its environment. |
 | `pcw pc ARGS` | Run a Process Compose client command, such as `process list`, `process logs web` or `attach`. |
-| `pcw prune` | Stop the services of worktrees that were removed without Herdr. |
+| `pcw prune` | Stop the services of worktrees that no longer exist. |
 
 ### Coding agents
 
@@ -105,7 +126,7 @@ Add this section to the `AGENTS.md` of your project:
 
 ### Herdr plugin
 
-`herdr worktree remove` stops the services of the worktree. This needs no setting.
+On Linux, `herdr worktree remove` stops the services of the worktree. This needs no setting.
 
 To also start the services when Herdr creates a worktree, set this option in your project:
 
@@ -115,11 +136,23 @@ git config pcw.autostart true
 
 Autostart runs the code of the new worktree. Set it only in a repo whose branches you trust.
 
-The `dev` action opens a tab with Neovim and the Process Compose TUI for the active workspace:
+The `dev` action opens a tab with Neovim and the Process Compose TUI for the active workspace. On Windows, its name is `dev-windows`:
 
 ```bash
 herdr plugin action invoke dev --plugin herdr-compose
 ```
+
+### Windows
+
+Windows does not delete a directory that a running service uses. Stop the services before you remove a worktree:
+
+```powershell
+pcw down
+```
+
+If you forget this, the removal fails, but Git no longer knows the worktree. Run `pcw prune`, and then delete the empty directory.
+
+The API of each instance listens on `127.0.0.1`, on a port from 27000 to 27599. It needs a token that only `pcw` supplies.
 
 ## Who does what
 

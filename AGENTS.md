@@ -11,12 +11,14 @@
 
 ## Architecture
 
-- Keep `pcw` one Python 3 script that uses only the standard library. A symlink installs it, with no build step.
-- Keep all worktree logic in `pcw`. Put only commands in `herdr-plugin.toml`.
+- Use only the Python 3 standard library. A symlink to `pcw` installs it, with no build step.
+- Keep the code that depends on the operating system in `pcwlib`. `linux.py` and `windows.py` offer the same functions.
+- Keep all other worktree logic in `pcw`. Put only commands in `herdr-plugin.toml`.
 - Select the instance from the current directory alone. Do not add an option or environment variable that selects it for `up`, `run` or `pc`.
-- Take the socket path from the record. Do not compute it again: `XDG_RUNTIME_DIR` can differ between callers of one instance.
+- Take the API endpoint from the record. Do not compute it again: `XDG_RUNTIME_DIR` can differ between callers of one instance.
 - Herdr runs plugin commands in the plugin root. In `pcw herdr`, read the worktree path from the event or context JSON, not from the current directory.
-- Support Linux only. Do not add code for other platforms: `pcw` reads `/proc` and uses `SO_PEERCRED`.
+- Support Linux and Windows. Do not add code for other platforms.
+- Make the API private to the user: a Unix socket in a private directory on Linux, and a loopback port with a token on Windows.
 - Run project code automatically only after the user opts in through the local Git config. Never read such a setting from a tracked file: a branch could then turn it on.
 
 ## Git
@@ -43,6 +45,7 @@
 ## Validation
 
 - For a code change, run `python3 -m unittest`. It needs `herdr`, `process-compose` and `nvim` on `PATH`.
+- Also wait for the Windows job of `Validate` on a branch, because a Linux host cannot run `pcwlib/windows.py`.
 - For a docs change, run each changed command from a new clone, with a temporary `HOME`.
 
 ## Docs

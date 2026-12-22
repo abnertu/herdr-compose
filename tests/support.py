@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -13,6 +14,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PCW = ROOT / "pcw"
 FIXTURE = ROOT / "tests" / "fixture"
+WINDOWS = sys.platform == "win32"
+# `exec` makes a service a direct child of the daemon. The shell cmd has no such command.
+PYTHON = "python" if WINDOWS else "exec python3"
+PRINT_ENVIRONMENT = "import os; print(*(f'{k}={v}' for k, v in os.environ.items()), sep='\\n')"
 
 
 def wait_for(condition, timeout=20, message="the condition did not become true"):
@@ -34,7 +39,17 @@ def fetch(port):
         return None
 
 
+def processes():
+    """The parent PID and the name of each process on Windows, by PID."""
+    query = "Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name"
+    command = ["powershell", "-NoProfile", "-Command", f"{query} | ConvertTo-Json"]
+    found = json.loads(subprocess.run(command, capture_output=True, check=True, text=True).stdout)
+    return {entry["ProcessId"]: (entry["ParentProcessId"], entry["Name"]) for entry in found}
+
+
 def alive(pid):
+    if WINDOWS:
+        return pid in processes()
     try:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
     except FileNotFoundError:
@@ -43,7 +58,8 @@ def alive(pid):
 
 class IsolatedCase(unittest.TestCase):
     def setUp(self):
-        self.base = Path(tempfile.mkdtemp(prefix="pcw-", dir="/tmp"))
+        # A Unix socket path has a limit of 107 bytes, so the base must be short.
+        self.base = Path(tempfile.mkdtemp(prefix="pcw-", dir=None if WINDOWS else "/tmp")).resolve()
         self.addCleanup(shutil.rmtree, self.base, ignore_errors=True)
         self.env = {
             key: value
@@ -55,11 +71,15 @@ class IsolatedCase(unittest.TestCase):
             "XDG_STATE_HOME": "state",
             "XDG_CONFIG_HOME": "config",
             "XDG_RUNTIME_DIR": "run",
+            "USERPROFILE": "home",
+            "LOCALAPPDATA": "local",
         }.items():
-            (self.base / directory).mkdir(mode=0o700)
+            (self.base / directory).mkdir(mode=0o700, exist_ok=True)
             self.env[name] = str(self.base / directory)
+        if not WINDOWS:
+            self.env["SHELL"] = "/bin/bash"
         self.env.update(
-            SHELL="/bin/bash",
+            PCW_TEST_PYTHON=PYTHON,
             GIT_CONFIG_NOSYSTEM="1",
             GIT_AUTHOR_NAME="test",
             GIT_AUTHOR_EMAIL="test@example.invalid",
@@ -98,7 +118,7 @@ class IsolatedCase(unittest.TestCase):
 
     def start(self, *args, cwd):
         return subprocess.Popen(
-            [PCW, *args],
+            [sys.executable, PCW, *args] if WINDOWS else [PCW, *args],
             cwd=cwd,
             env=self.env,
             text=True,
@@ -114,6 +134,10 @@ class IsolatedCase(unittest.TestCase):
     def pcw(self, *args, cwd):
         return self.finish(self.start(*args, cwd=cwd))
 
+    def environment(self, cwd):
+        """What `pcw run` prints for a command that shows its environment."""
+        return self.pcw("run", "--", sys.executable, "-c", PRINT_ENVIRONMENT, cwd=cwd)
+
     def up(self, cwd):
         """Start the instance and return its ports."""
         result = self.pcw("up", "--timeout", "30", cwd=cwd)
@@ -122,7 +146,7 @@ class IsolatedCase(unittest.TestCase):
 
     def assert_released(self, ports):
         """The next worktree gets the block, so no record and no listener holds it."""
-        result = self.pcw("run", "--", "env", cwd=self.worktree("next"))
+        result = self.environment(self.worktree("next"))
         self.assertEqual(self.ports(result.stdout), ports)
 
     def ports(self, text):

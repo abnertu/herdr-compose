@@ -3,18 +3,41 @@ name = "Worktree services"
 version = "0.1.0"
 min_herdr_version = "0.9.0"
 description = "Run one Process Compose instance for each Git worktree"
-platforms = ["linux"]
+platforms = ["linux", "windows"]
+
+# Python has another name on each platform, so each entry exists twice.
 
 [[events]]
 on = "worktree.created"
+platforms = ["linux"]
 command = ["python3", "pcw", "herdr", "worktree.created"]
 
 [[events]]
+on = "worktree.created"
+platforms = ["windows"]
+command = ["python", "pcw", "herdr", "worktree.created"]
+
+[[events]]
 on = "worktree.removed"
+platforms = ["linux"]
 command = ["python3", "pcw", "herdr", "worktree.removed"]
+
+[[events]]
+on = "worktree.removed"
+platforms = ["windows"]
+command = ["python", "pcw", "herdr", "worktree.removed"]
 
 [[actions]]
 id = "dev"
 title = "Open Neovim and the services"
 contexts = ["workspace"]
+platforms = ["linux"]
 command = ["python3", "pcw", "herdr", "dev"]
+
+# Herdr rejects two actions with one ID, also for separate platforms.
+[[actions]]
+id = "dev-windows"
+title = "Open Neovim and the services"
+contexts = ["workspace"]
+platforms = ["windows"]
+command = ["python", "pcw", "herdr", "dev"]

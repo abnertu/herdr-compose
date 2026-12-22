@@ -1,0 +1,79 @@
+name: Validate
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test_linux:
+    name: Test on Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check Out Repository
+        uses: actions/checkout@v5
+      - name: Install Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install Tools
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/nvim"
+          cd "$RUNNER_TEMP/bin"
+          curl -fsSLo herdr https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64
+          curl -fsSLo process-compose.tar.gz https://github.com/F1bonacc1/process-compose/releases/download/v1.124.0/process-compose_linux_amd64.tar.gz
+          curl -fsSLo nvim.tar.gz https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-linux-x86_64.tar.gz
+          sha256sum --check <<'SUMS'
+          14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d  herdr
+          487ce011d5324b4578d3ec1860aaa1dd3a95bd4b2b433e03791f73a23d215fd3  process-compose.tar.gz
+          c5729f72f4e1928b5a986237f6b9e0751471724734389c3d6110dab857a805a0  nvim.tar.gz
+          SUMS
+          chmod +x herdr
+          tar -xf process-compose.tar.gz process-compose
+          tar -xf nvim.tar.gz --strip-components 1 -C "$RUNNER_TEMP/nvim"
+          printf '%s\n' "$PWD" "$RUNNER_TEMP/nvim/bin" >> "$GITHUB_PATH"
+      - name: Run Tests
+        run: python3 -m unittest -v
+
+  test_windows:
+    name: Test on Windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check Out Repository
+        uses: actions/checkout@v5
+      - name: Install Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Install Tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tools = Join-Path $env:RUNNER_TEMP 'tools'
+          New-Item -ItemType Directory $tools | Out-Null
+
+          $archives = @{
+              'https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-windows-x86_64.zip' = 'd2c6c9c971c43a0bfdde8c692a9a1a7a45c3e4807cd01ae45662b4734fac1cbf'
+              'https://github.com/F1bonacc1/process-compose/releases/download/v1.124.0/process-compose_windows_amd64.zip' = 'a77d51dcb34e3e8d2b88af372ada7ca8a62cb87f0c6af0f78834c0fd6c95e2a7'
+              'https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-win64.zip' = '9d740f043722c2c400d36d8ca3fd2e56b8b4438c2dc52e4070111a91194537b8'
+          }
+
+          foreach ($url in $archives.Keys) {
+              $file = Join-Path $tools (Split-Path -Leaf $url)
+              Invoke-WebRequest $url -OutFile $file
+              if ((Get-FileHash $file).Hash -ne $archives[$url]) { throw "$url has another checksum." }
+              Expand-Archive $file $tools
+          }
+
+          # A Herdr pane reads PATH from the registry, not from the Herdr server.
+          $path = "$tools;$tools\nvim-win64\bin"
+          [Environment]::SetEnvironmentVariable('Path', "$path;" + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')
+          $path -split ';' >> $env:GITHUB_PATH
+      - name: Run Tests
+        shell: pwsh
+        run: python -m unittest -v

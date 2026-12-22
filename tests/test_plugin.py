@@ -1,15 +1,17 @@
 import json
 import os
 import subprocess
+import sys
+import unittest
 from pathlib import Path
 
-from tests.support import ROOT, IsolatedCase, alive, fetch, wait_for
+from tests.support import PCW, ROOT, WINDOWS, IsolatedCase, alive, fetch, processes, wait_for
 
 
 class PluginCase(IsolatedCase):
     def setUp(self):
         super().setUp()
-        # Panes run login shells, which can reset PATH.
+        # On Linux, panes run login shells, which can reset PATH.
         (self.base / "home" / ".bash_profile").write_text(f"export PATH='{self.env['PATH']}'\n")
         server = subprocess.Popen(
             ["herdr", "server"],
@@ -27,7 +29,7 @@ class PluginCase(IsolatedCase):
 
     def herdr(self, *args, check=True):
         result = subprocess.run(
-            ["herdr", *args], cwd=self.base, env=self.env, capture_output=True, text=True, timeout=20
+            ["herdr", *args], cwd=self.base, env=self.env, capture_output=True, encoding="utf-8", timeout=20
         )
         if check:
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
@@ -37,7 +39,7 @@ class PluginCase(IsolatedCase):
         """Create a worktree. Return its workspace ID, pane ID and path."""
         out = self.herdr("worktree", "create", "--cwd", str(self.repo), "--branch", branch, *options)
         result = json.loads(out.stdout)["result"]
-        path = Path(result["worktree"]["path"])
+        path = Path(result["worktree"]["path"]).resolve()
         self.trees.append(path)
         return result["workspace"]["workspace_id"], result["root_pane"]["pane_id"], path
 
@@ -57,7 +59,7 @@ class PluginCase(IsolatedCase):
         """The answer of the backend of a worktree, without starting anything."""
         if self.pcw("pc", "process", "list", cwd=tree).returncode:
             return None
-        return fetch(int(self.pcw("run", "--", "printenv", "PCW_PORT_1", cwd=tree).stdout))
+        return fetch(self.ports(self.environment(tree).stdout)[1])
 
 
 class Autostart(PluginCase):
@@ -73,9 +75,10 @@ class Autostart(PluginCase):
         self.assertNotIn("services", [tab["label"] for tab in tabs])
 
 
+@unittest.skipIf(WINDOWS, "Windows cannot remove a worktree while its services run")
 class RemoveCleansUp(PluginCase):
     def test_services_stop_with_the_worktree(self):
-        workspace, _, tree = self.create("a")
+        workspace, pane, tree = self.create("a")
         ports = self.up(tree)
         pids = [fetch(port)["pid"] for port in ports[:2]]
         self.herdr("worktree", "remove", "--workspace", workspace, "--force")
@@ -89,13 +92,21 @@ class OutlivesPane(PluginCase):
         _, _, tree = self.create("a")
         tab = json.loads(self.herdr("tab", "create", "--cwd", str(tree)).stdout)["result"]
         pane = tab["root_pane"]["pane_id"]
-        self.herdr("pane", "run", pane, f"echo $$ > {self.base}/shell; {ROOT}/pcw up; touch {self.base}/ready")
-        wait_for((self.base / "ready").exists)
+        self.herdr("pane", "run", pane, self.script())
+        wait_for((self.base / "ready").exists, timeout=40)
         before = self.backend(tree)
         self.herdr("pane", "close", pane)
-        shell = int((self.base / "shell").read_text())
+        shell = int((self.base / "shell").read_text(encoding="utf-8-sig"))
         wait_for(lambda: not alive(shell))
         self.assertEqual(self.backend(tree), before)
+
+    def script(self):
+        """Commands for the shell of the pane that write its PID and start the services."""
+        shell, ready = self.base / "shell", self.base / "ready"
+        if WINDOWS:
+            up = f"& '{sys.executable}' '{PCW}' up"
+            return f"$PID | Out-File -Encoding utf8 '{shell}'; {up}; New-Item '{ready}'"
+        return f"echo $$ > {shell}; {PCW} up; touch {ready}"
 
 
 class DevTab(PluginCase):
@@ -112,10 +123,15 @@ class DevTab(PluginCase):
 
     def test_the_tab_shows_neovim_and_the_services(self):
         _, _, tree = self.create("a", "--focus")
-        self.herdr("plugin", "action", "invoke", "dev", "--plugin", "herdr-compose")
-        wait_for(lambda: ["process-compose", "attach"] in self.processes(tree))
-        self.assertIsNotNone(self.backend(tree))
-        self.assertIn("nvim", [command[0] for command in self.processes(tree)])
+        action = "dev-windows" if WINDOWS else "dev"
+        self.herdr("plugin", "action", "invoke", action, "--plugin", "herdr-compose")
+        if WINDOWS:
+            wait_for(lambda: self.backend(tree), timeout=40)
+            self.assertIn("nvim.exe", [name for _, name in processes().values()])
+        else:
+            wait_for(lambda: ["process-compose", "attach"] in self.processes(tree))
+            self.assertIsNotNone(self.backend(tree))
+            self.assertIn("nvim", [command[0] for command in self.processes(tree)])
 
         tabs = json.loads(self.herdr("tab", "list").stdout)["result"]["tabs"]
         tab = next(tab["tab_id"] for tab in tabs if tab["label"] == "dev")

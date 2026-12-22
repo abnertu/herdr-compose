@@ -2,7 +2,7 @@ version: "0.5"
 
 processes:
   frontend:
-    command: "exec python3 service.py frontend ${PCW_PORT_0}"
+    command: "${PCW_TEST_PYTHON} service.py frontend ${PCW_PORT_0}"
     depends_on:
       backend:
         condition: process_healthy
@@ -12,12 +12,14 @@ processes:
         port: "${PCW_PORT_0}"
         path: /
       period_seconds: 1
+      failure_threshold: 30
 
   backend:
-    command: "exec python3 service.py backend ${PCW_PORT_1}"
+    command: "${PCW_TEST_PYTHON} service.py backend ${PCW_PORT_1}"
     readiness_probe:
       http_get:
         host: 127.0.0.1
         port: "${PCW_PORT_1}"
         path: /
       period_seconds: 1
+      failure_threshold: 30

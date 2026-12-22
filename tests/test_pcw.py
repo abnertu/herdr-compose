@@ -3,30 +3,38 @@ import os
 import signal
 import socket
 import subprocess
+import sys
 import time
+import unittest
+import urllib.error
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from tests.support import IsolatedCase, alive, fetch, wait_for
+from tests.support import PYTHON, WINDOWS, IsolatedCase, alive, fetch, processes, wait_for
+
+SLEEP = f"{PYTHON} -c 'import time; time.sleep(300)'"
+if WINDOWS:
+    SLEEP = "ping -n 300 127.0.0.1"
 
 # Process Compose stops a service after some failed probes. This one then exits 0.
-NEVER_READY = """\
+NEVER_READY = f"""\
   stuck:
-    command: "trap 'exit 0' TERM; while :; do sleep 0.1; done"
+    command: "{SLEEP if WINDOWS else "trap 'exit 0' TERM; while :; do sleep 0.1; done"}"
     readiness_probe:
       exec:
-        command: "false"
+        command: "exit 1"
       period_seconds: 1
 """
 
 
 # This one stays in the state "Running, not ready".
-SLOW = """\
+SLOW = f"""\
   slow:
-    command: "exec sleep 300"
+    command: "{SLEEP}"
     readiness_probe:
       exec:
-        command: "false"
+        command: "exit 1"
       period_seconds: 1
       failure_threshold: 1000
 """
@@ -46,7 +54,7 @@ class ParallelWorktrees(IsolatedCase):
 
 class Allocation(IsolatedCase):
     def test_blocks_are_disjoint_and_free(self):
-        first = self.ports(self.pcw("run", "--", "env", cwd=self.repo).stdout)
+        first = self.ports(self.environment(self.repo).stdout)
         held = socket.create_server(("127.0.0.1", first[0] + 13))
         self.addCleanup(held.close)
 
@@ -57,7 +65,7 @@ class Allocation(IsolatedCase):
             (tree / ".git" / "objects").mkdir()
             (tree / ".git" / "refs").mkdir()
         with ThreadPoolExecutor(20) as pool:
-            results = list(pool.map(lambda tree: self.pcw("run", "--", "env", cwd=tree), trees))
+            results = list(pool.map(self.environment, trees))
 
         ports = list(first)
         for result in results:
@@ -75,18 +83,16 @@ class ConcurrentUp(IsolatedCase):
             self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len({result.stdout for result in results}), 1)
 
-        found = subprocess.run(
-            ["pgrep", "-f", rf"service\.py (frontend|backend) {self.ports(results[0].stdout)[0] // 10}"],
-            capture_output=True,
-            text=True,
-        ).stdout.split()
-        self.assertEqual(len(found), 2)
-        daemons = [
+        self.assertEqual(len(self.daemons(tree)), 1)
+
+    def daemons(self, tree):
+        if WINDOWS:
+            return [pid for pid, (_, name) in processes().items() if name == "process-compose.exe"]
+        return [
             entry.name
             for entry in Path("/proc").iterdir()
             if entry.name.isdigit() and self.is_daemon_of(entry, tree)
         ]
-        self.assertEqual(len(daemons), 1)
 
     def is_daemon_of(self, entry, tree):
         try:
@@ -135,7 +141,7 @@ class NotReady(IsolatedCase):
     def test_a_missing_project_takes_no_ports(self):
         (self.repo / "process-compose.yaml").unlink()
         self.commit()
-        free = self.ports(self.pcw("run", "--", "env", cwd=self.repo).stdout)
+        free = self.ports(self.environment(self.repo).stdout)
         self.pcw("down", cwd=self.repo)
         result = self.pcw("up", cwd=self.worktree("a"))
         self.assertIn("process-compose.yaml", result.stderr)
@@ -144,10 +150,10 @@ class NotReady(IsolatedCase):
 
 class ProbeRequired(IsolatedCase):
     def test_a_running_service_needs_a_probe(self):
-        self.compose('  once:\n    command: "true"\n')
+        self.compose('  once:\n    command: "exit 0"\n')
         self.up(self.worktree("ok"))
 
-        self.compose('  once:\n    command: "true"\n  blind:\n    command: "exec sleep 300"\n')
+        self.compose('  once:\n    command: "exit 0"\n  blind:\n    command: "' + SLEEP + '"\n')
         result = self.pcw("up", "--timeout", "5", cwd=self.worktree("a"))
         self.assertNotEqual(result.returncode, 0)
         self.assertRegex(result.stderr, r"blind.*no readiness probe")
@@ -171,8 +177,12 @@ class RunEnvironment(IsolatedCase):
         tree = self.worktree("a")
         self.up(tree)
         (tree / "sub").mkdir()
-        script = 'curl -s "http://127.0.0.1:$PCW_PORT_1/"; exit 7'
-        result = self.pcw("run", "--", "sh", "-c", script, cwd=tree / "sub")
+        script = (
+            "import os, sys, urllib.request as request\n"
+            "print(request.urlopen(f'http://127.0.0.1:{os.environ[\"PCW_PORT_1\"]}/').read().decode())\n"
+            "sys.exit(7)"
+        )
+        result = self.pcw("run", "--", sys.executable, "-c", script, cwd=tree / "sub")
         self.assertEqual(json.loads(result.stdout)["worktree"], str(tree))
         self.assertEqual(result.returncode, 7)
 
@@ -189,15 +199,32 @@ class Down(IsolatedCase):
 
 
 class StaleInstance(IsolatedCase):
+    """The daemon was killed, so nothing stopped its services in the usual way."""
+
     def kill_daemon(self, tree):
-        """Kill only the daemon. Return the PIDs of the services that stay."""
+        """Kill only the daemon. Return the ports and the PIDs of the services."""
         ports = self.up(tree)
         pids = [fetch(port)["pid"] for port in ports[:2]]
+
+        if WINDOWS:
+            self.kill(self.ancestor(pids[1], "process-compose.exe"))
+            return ports, pids
+
         stat = Path(f"/proc/{pids[1]}/stat").read_text()
-        os.kill(int(stat.rsplit(")", 1)[1].split()[1]), signal.SIGKILL)
+        self.kill(int(stat.rsplit(")", 1)[1].split()[1]))
         time.sleep(0.5)
         self.assertEqual([pid for pid in pids if alive(pid)], pids)
         return ports, pids
+
+    def kill(self, pid):
+        # On Windows, each signal except the console events ends the process at once.
+        os.kill(pid, signal.SIGTERM if WINDOWS else signal.SIGKILL)
+
+    def ancestor(self, pid, name):
+        table = processes()
+        while table[pid][1] != name:
+            pid = table[pid][0]
+        return pid
 
     def test_up_replaces_the_old_services(self):
         tree = self.worktree("a")
@@ -211,18 +238,60 @@ class StaleInstance(IsolatedCase):
         self.assertEqual(self.pcw("down", cwd=tree).returncode, 0)
         self.assertEqual([pid for pid in old if alive(pid)], [])
 
+    @unittest.skipUnless(WINDOWS, "only Windows has a supervisor")
+    def test_no_service_survives_the_supervisor(self):
+        tree = self.worktree("a")
+        ports = self.up(tree)
+        old = [fetch(port)["pid"] for port in ports[:2]]
+        daemon = self.ancestor(old[0], "process-compose.exe")
+        self.kill(processes()[daemon][0])
+        wait_for(lambda: not {*old, daemon} & processes().keys())
+        self.assertEqual(self.up(tree), ports)
+
+
+@unittest.skipUnless(WINDOWS, "Linux uses a Unix socket")
+class ApiAccess(IsolatedCase):
+    def test_the_api_needs_the_token_and_listens_on_loopback(self):
+        tree = self.worktree("a")
+        self.up(tree)
+        lines = (line.partition("=") for line in self.environment(tree).stdout.splitlines())
+        port = {name: value for name, _, value in lines}["PC_PORT_NUM"]
+
+        with self.assertRaises(urllib.error.HTTPError) as refusal:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/processes", timeout=5)
+        refusal.exception.close()
+        self.assertEqual(refusal.exception.code, 401)
+
+        table = subprocess.run(["netstat", "-ano"], capture_output=True, text=True).stdout
+        rows = [line.split() for line in table.splitlines() if "LISTENING" in line]
+        listeners = [row[1] for row in rows if row[1].endswith(f":{port}")]
+        self.assertEqual(listeners, [f"127.0.0.1:{port}"])
+
+
+def remove_worktree(case, tree):
+    """Remove a worktree while its services run.
+
+    Windows keeps the empty directory, because the services use it, and Git fails.
+    """
+    if WINDOWS:
+        with case.assertRaises(subprocess.CalledProcessError):
+            case.git("worktree", "remove", "--force", str(tree))
+    else:
+        case.git("worktree", "remove", "--force", str(tree))
+
 
 class RecreatedWorktree(IsolatedCase):
     def test_up_does_not_use_the_services_of_the_old_worktree(self):
         tree = self.worktree("a")
         old = [fetch(port)["pid"] for port in self.up(tree)[:2]]
-        self.git("worktree", "remove", "--force", str(tree))
+        remove_worktree(self, tree)
         self.git("worktree", "add", str(tree), "a")
         port = self.up(tree)[1]
         self.assertEqual(fetch(port)["worktree"], str(tree))
         self.assertEqual([pid for pid in old if alive(pid)], [])
 
 
+@unittest.skipIf(WINDOWS, "Windows uses a TCP port")
 class SocketDirectory(IsolatedCase):
     def test_a_shared_directory_is_refused_for_a_known_worktree(self):
         tree = self.worktree("a")
@@ -237,9 +306,11 @@ class Prune(IsolatedCase):
     def test_prune_stops_only_removed_worktrees(self):
         gone, kept = self.worktree("gone"), self.worktree("kept")
         gone_ports, kept_port = self.up(gone), self.up(kept)[1]
-        self.git("worktree", "remove", "--force", str(gone))
+        remove_worktree(self, gone)
         result = self.pcw("prune", cwd=self.base)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIsNone(fetch(gone_ports[1]))
         self.assertIsNotNone(fetch(kept_port))
         self.assert_released(gone_ports)
+        if WINDOWS:
+            gone.rmdir()
