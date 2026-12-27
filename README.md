@@ -145,6 +145,50 @@ The `dev` action opens a tab with Neovim and the Process Compose TUI for the act
 herdr plugin action invoke dev --plugin herdr-compose
 ```
 
+### Ignored files
+
+Git does not copy ignored files, such as `.env`, to a new worktree. On Linux, a Git hook in your project can copy them from the main worktree:
+
+1. Show the path of the hook, and open that file in an editor:
+
+   ```bash
+   git rev-parse --git-path hooks/post-checkout
+   ```
+
+2. Add this script. If the file has content, add only the lines after the first. List your files after `in`:
+
+   ```sh
+   #!/bin/sh
+   # Copy ignored files to a new worktree. Only there, the old commit is all zeros.
+   case $1 in
+     *[!0]*) ;;
+     *)
+       main=$(git rev-parse --path-format=absolute --git-common-dir)/..
+       for file in .env; do
+         if [ -f "$main/$file" ] && [ ! -e "$file" ]; then
+           cp -p "$main/$file" "$file"
+         fi
+       done
+       ;;
+   esac
+   ```
+
+3. Make the hook executable:
+
+   ```bash
+   chmod +x "$(git rev-parse --git-path hooks/post-checkout)"
+   ```
+
+Git runs the hook before `git worktree add` ends, so the files are there before `pcw up` or autostart starts the services.
+The code of the new worktree can read the copied files. Use the hook only in a repo whose branches you trust.
+
+The hook does not cover these cases:
+
+- A worktree that already exists. Copy the files by hand.
+- A later change of a file in the main worktree. The hook makes a copy, not a link.
+- A repo that sets `core.hooksPath`. Git can track that directory, or other repos can share it.
+- Windows. The hook is not tested there.
+
 ### Windows
 
 Windows does not delete a directory that a running service uses. Stop the services before you remove a worktree:
@@ -173,6 +217,7 @@ The API of each instance listens on `127.0.0.1`, on a port from 27000 to 27599. 
 
 - Services do not start again after a reboot, or when you open an existing worktree. Run `pcw up`.
 - Process Compose prefers the values of a `.env` file. Do not define `PCW_*` there.
+- `pcw` does not copy ignored files to a new worktree. A [Git hook](#ignored-files) in your project can do this.
 - `pcw` reads only `process-compose.yaml` or `process-compose.yml`, and the related override file. It ignores `compose.yaml`.
 
 ## License
