@@ -26,7 +26,9 @@ def wait_for(condition, timeout=20, message="the condition did not become true")
         value = condition()
         if value:
             return value
+
         time.sleep(0.1)
+
     raise AssertionError(message)
 
 
@@ -44,12 +46,14 @@ def processes():
     query = "Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name"
     command = ["powershell", "-NoProfile", "-Command", f"{query} | ConvertTo-Json"]
     found = json.loads(subprocess.run(command, capture_output=True, check=True, text=True).stdout)
+
     return {entry["ProcessId"]: (entry["ParentProcessId"], entry["Name"]) for entry in found}
 
 
 def alive(pid):
     if WINDOWS:
         return pid in processes()
+
     try:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
     except FileNotFoundError:
@@ -76,8 +80,10 @@ class IsolatedCase(unittest.TestCase):
         }.items():
             (self.base / directory).mkdir(mode=0o700, exist_ok=True)
             self.env[name] = str(self.base / directory)
+
         if not WINDOWS:
             self.env["SHELL"] = "/bin/bash"
+
         self.env.update(
             PCW_TEST_PYTHON=PYTHON,
             GIT_CONFIG_NOSYSTEM="1",
@@ -114,6 +120,7 @@ class IsolatedCase(unittest.TestCase):
         path = self.base / name
         self.trees.append(path)
         self.git("worktree", "add", "-qb", name, str(path))
+
         return path
 
     def start(self, *args, cwd):
@@ -142,6 +149,7 @@ class IsolatedCase(unittest.TestCase):
         """Start the instance and return its ports."""
         result = self.pcw("up", "--timeout", "30", cwd=cwd)
         self.assertEqual(result.returncode, 0, result.stderr)
+
         return self.ports(result.stdout)
 
     def assert_released(self, ports):
@@ -153,4 +161,5 @@ class IsolatedCase(unittest.TestCase):
         lines = (line.partition("=") for line in text.splitlines())
         ports = {name: int(value) for name, _, value in lines if name.startswith("PCW_PORT_")}
         self.assertEqual(sorted(ports), [f"PCW_PORT_{n}" for n in range(10)], text)
+
         return [ports[f"PCW_PORT_{n}"] for n in range(10)]

@@ -39,6 +39,7 @@ def locked(path):
             with contextlib.suppress(OSError):
                 msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
                 break
+
         try:
             yield
         finally:
@@ -56,6 +57,7 @@ def remove(path):
         except PermissionError:
             if time.monotonic() >= deadline:
                 raise
+
         time.sleep(0.05)
 
 
@@ -84,6 +86,7 @@ def create_endpoint(state, instance, block):
     # Other users of the host can reach a loopback port, so the API needs a token.
     token = state / f"{instance}.token"
     token.write_text(secrets.token_urlsafe(32))
+
     return {"port": api_ports(block)[0], "token": str(token)}
 
 
@@ -152,6 +155,7 @@ def start(record, command, env, state):
     if supervisor.poll() is not None or not answers(port):
         reap(record)
         text = output.read_text(encoding="utf-8", errors="replace")
+
         raise Failure(f"Process Compose did not start:\n{text.strip()}")
 
 
@@ -161,7 +165,9 @@ def wait_until(condition, patience):
     while not condition():
         if time.monotonic() >= deadline:
             return False
+
         time.sleep(0.05)
+
     return True
 
 
@@ -169,6 +175,7 @@ def answers(port):
     with contextlib.suppress(OSError):
         socket.create_connection(("127.0.0.1", port), timeout=1).close()
         return True
+
     return False
 
 
@@ -181,6 +188,7 @@ def is_abandoned(record, state):
     identity = worktree_identity(record)
     if identity is None:
         return True
+
     return is_running(record) and identity != identity_file(record, state).read_text()
 
 
@@ -208,6 +216,7 @@ def find_program(name, env):
     program = shutil.which(name, path=env.get("PATH"))
     if not program:
         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), name)
+
     return program
 
 
@@ -223,4 +232,5 @@ def execute(command, env):
 def pane_command(script, *args):
     """The text that runs pcw in a Herdr pane, which needs PowerShell as its shell."""
     words = [sys.executable, str(script), *args]
+
     return "& " + " ".join("'" + word.replace("'", "''") + "'" for word in words)

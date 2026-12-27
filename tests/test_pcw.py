@@ -64,6 +64,7 @@ class Allocation(IsolatedCase):
             (tree / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
             (tree / ".git" / "objects").mkdir()
             (tree / ".git" / "refs").mkdir()
+
         with ThreadPoolExecutor(20) as pool:
             results = list(pool.map(self.environment, trees))
 
@@ -71,6 +72,7 @@ class Allocation(IsolatedCase):
         for result in results:
             self.assertEqual(result.returncode, 0, result.stderr)
             ports += self.ports(result.stdout)
+
         self.assertEqual(len(ports), len(set(ports)))
         self.assertNotIn(first[0] + 13, ports)
 
@@ -81,6 +83,7 @@ class ConcurrentUp(IsolatedCase):
         results = [self.finish(p) for p in [self.start("up", cwd=tree) for _ in range(8)]]
         for result in results:
             self.assertEqual(result.returncode, 0, result.stderr)
+
         self.assertEqual(len({result.stdout for result in results}), 1)
 
         self.assertEqual(len(self.daemons(tree)), 1)
@@ -88,6 +91,7 @@ class ConcurrentUp(IsolatedCase):
     def daemons(self, tree):
         if WINDOWS:
             return [pid for pid, (_, name) in processes().items() if name == "process-compose.exe"]
+
         return [
             entry.name
             for entry in Path("/proc").iterdir()
@@ -214,6 +218,7 @@ class StaleInstance(IsolatedCase):
         self.kill(int(stat.rsplit(")", 1)[1].split()[1]))
         time.sleep(0.5)
         self.assertEqual([pid for pid in pids if alive(pid)], pids)
+
         return ports, pids
 
     def kill(self, pid):
@@ -224,6 +229,7 @@ class StaleInstance(IsolatedCase):
         table = processes()
         while table[pid][1] != name:
             pid = table[pid][0]
+
         return pid
 
     def test_up_replaces_the_old_services(self):
@@ -258,6 +264,7 @@ class ApiAccess(IsolatedCase):
 
         with self.assertRaises(urllib.error.HTTPError) as refusal:
             urllib.request.urlopen(f"http://127.0.0.1:{port}/processes", timeout=5)
+
         refusal.exception.close()
         self.assertEqual(refusal.exception.code, 401)
 
@@ -276,6 +283,7 @@ class ApiAccess(IsolatedCase):
 
             self.pcw("down", cwd=tree)
             self.assertNotEqual(self.api_port(tree), port)
+
         self.up(tree)
 
     def api_port(self, tree):

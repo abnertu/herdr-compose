@@ -51,6 +51,7 @@ def capture(command, **options):
 def state_dir():
     path = host.state_home() / "pcw"
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
+
     return path
 
 
@@ -79,6 +80,7 @@ def read_record(worktree):
 
     if record["path"] != str(worktree):
         raise Failure(f"{worktree} and {record['path']} have the same instance ID")
+
     return record
 
 
@@ -98,6 +100,7 @@ def find_block(used):
         needed = [*range(port, port + BLOCK), *host.api_ports(block)]
         if port not in used and all(host.is_free(number) for number in needed):
             return block
+
     raise Failure("no free block of ports; run `pcw prune`")
 
 
@@ -120,6 +123,7 @@ def allocate(worktree):
         draft = file.with_suffix(".tmp")
         draft.write_text(json.dumps(record))
         draft.replace(file)
+
         return record
 
 
@@ -136,6 +140,7 @@ def environment(record):
         fallback = state_dir() / "process-compose"
         fallback.mkdir(exist_ok=True)
         env.setdefault("PROC_COMP_CONFIG", str(fallback))
+
     return env
 
 
@@ -164,6 +169,7 @@ def project_files(root):
             files += ["-f", found]
         elif names is CONFIG_NAMES:
             raise Failure(f"{root} has no process-compose.yaml")
+
     return files
 
 
@@ -185,6 +191,7 @@ def blockers(record):
         result = client(record, "process", "list", "-o", "json")
     except subprocess.TimeoutExpired:
         return None
+
     if result.returncode:
         return None
 
@@ -218,15 +225,14 @@ def wait_until_ready(record, timeout):
         waiting = blockers(record)
         if waiting is None and not host.is_running(record):
             raise Failure("the instance stopped before it was ready")
+
         if waiting == {}:
             return
 
         now = time.monotonic()
         # A restart also shows a final state, but only for a moment.
         failed_since = {
-            name: failed_since.get(name, now)
-            for name, reason in (waiting or {}).items()
-            if is_final(reason)
+            name: failed_since.get(name, now) for name, reason in (waiting or {}).items() if is_final(reason)
         }
 
         failed = any(now - since >= SETTLE for since in failed_since.values())
@@ -237,6 +243,7 @@ def wait_until_ready(record, timeout):
                 f"{reasons or '  no answer from the instance\n'}"
                 "The instance still runs. Read `pcw pc process logs NAME`, or stop it with `pcw down`."
             )
+
         time.sleep(0.2)
 
 
@@ -250,12 +257,14 @@ def stop(worktree):
             # reap() stops what an unresponsive daemon leaves.
             with contextlib.suppress(subprocess.TimeoutExpired):
                 client(record, "down", timeout=60)
+
         host.reap(record)
 
         host.forget(record, state_dir())
         host.remove(log_file(record))
         with lock("registry"):
             host.remove(record_file(worktree))
+
         return True
 
 
@@ -266,6 +275,7 @@ def current_worktree():
     result = capture(["git", "rev-parse", "--show-toplevel"])
     if result.returncode:
         raise Failure("the current directory is not in a Git worktree")
+
     return Path(result.stdout.rstrip("\n")).resolve()
 
 
@@ -292,6 +302,7 @@ def command_run(args):
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command:
         raise Failure("give a command: pcw run -- CMD")
+
     host.execute(command, environment(allocate(current_worktree())))
 
 
@@ -299,9 +310,11 @@ def command_pc(args):
     # These forms would start a second instance.
     if not args.arguments or args.arguments[0] in ("up", "run") or args.arguments[0].startswith("-"):
         raise Failure("give a client command, such as `pcw pc process list`")
+
     record = load(current_worktree())
     if not record or not is_current(record):
         raise Failure("no instance runs in this worktree; run `pcw up`")
+
     host.execute(["process-compose", *args.arguments], environment(record))
 
 
@@ -321,6 +334,7 @@ def herdr(*args):
     result = capture([os.environ.get("HERDR_BIN_PATH", "herdr"), *args])
     if result.returncode:
         raise Failure(f"herdr {' '.join(args)}: {result.stderr.strip() or result.stdout.strip()}")
+
     return json.loads(result.stdout)["result"] if result.stdout.strip() else {}
 
 
@@ -328,6 +342,7 @@ def open_tab(workspace, worktree, label, command, *options):
     tab = herdr("tab", "create", "--workspace", workspace, "--cwd", worktree, "--label", label, *options)
     pane = tab["root_pane"]["pane_id"]
     herdr("pane", "run", pane, command)
+
     return pane
 
 

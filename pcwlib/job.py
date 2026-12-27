@@ -65,6 +65,7 @@ def declare(name, result, *arguments):
     function = getattr(ctypes.WinDLL("kernel32", use_last_error=True), name)
     function.restype = result
     function.argtypes = arguments
+
     return function
 
 
@@ -74,9 +75,7 @@ POINTER = wintypes.LPVOID
 create_job = declare("CreateJobObjectW", HANDLE, POINTER, NAME)
 open_job = declare("OpenJobObjectW", HANDLE, DWORD, BOOL, NAME)
 set_information = declare("SetInformationJobObject", BOOL, HANDLE, ctypes.c_int, POINTER, DWORD)
-query_information = declare(
-    "QueryInformationJobObject", BOOL, HANDLE, ctypes.c_int, POINTER, DWORD, POINTER
-)
+query_information = declare("QueryInformationJobObject", BOOL, HANDLE, ctypes.c_int, POINTER, DWORD, POINTER)
 assign_process = declare("AssignProcessToJobObject", BOOL, HANDLE, HANDLE)
 terminate_job = declare("TerminateJobObject", BOOL, HANDLE, wintypes.UINT)
 current_process = declare("GetCurrentProcess", HANDLE)
@@ -86,6 +85,7 @@ close_handle = declare("CloseHandle", BOOL, HANDLE)
 def check(result):
     if not result:
         raise ctypes.WinError(ctypes.get_last_error())
+
     return result
 
 
@@ -93,6 +93,7 @@ def exists(name):
     job = open_job(QUERY, False, name)
     if job:
         close_handle(job)
+
     return bool(job)
 
 
@@ -100,6 +101,7 @@ def active_processes(job):
     info = Accounting()
     size = ctypes.sizeof(info)
     check(query_information(job, BASIC_ACCOUNTING_INFORMATION, ctypes.byref(info), size, None))
+
     return info.ActiveProcesses
 
 
@@ -115,7 +117,9 @@ def terminate(name, patience):
         while active_processes(job):
             if time.monotonic() >= deadline:
                 return False
+
             time.sleep(0.05)
+
         return True
     finally:
         close_handle(job)

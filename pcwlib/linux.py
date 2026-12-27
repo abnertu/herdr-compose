@@ -50,6 +50,7 @@ def is_free(port):
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             probe.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
             probe.bind(("::", port))
+
             return True
     except OSError as error:
         if error.errno == errno.EADDRINUSE:
@@ -74,6 +75,7 @@ def create_endpoint(state, instance, block):
     make_private(path.parent)
     if len(os.fsencode(path)) > SOCKET_LIMIT:
         raise Failure(f"the socket path is longer than {SOCKET_LIMIT} bytes: {path}")
+
     return {"socket": str(path)}
 
 
@@ -84,6 +86,7 @@ def client_settings(record):
 def socket_dir():
     if runtime := os.environ.get("XDG_RUNTIME_DIR"):
         return Path(runtime) / "pcw"
+
     return Path(f"/tmp/pcw-{os.getuid()}")
 
 
@@ -122,7 +125,9 @@ def daemon(record):
             client.connect(record["endpoint"]["socket"])
         except OSError:
             return None
+
         peer = client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+
         return struct.unpack("3i", peer)[0]
 
 
@@ -155,6 +160,7 @@ def leftovers(record):
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit() or int(entry.name) == os.getpid():
             continue
+
         # Other users' processes and processes that just ended cannot be read.
         with contextlib.suppress(OSError):
             if mark in (entry / "environ").read_bytes().split(b"\0"):
@@ -176,6 +182,7 @@ def reap(record):
         while pids and time.monotonic() < deadline:
             time.sleep(0.05)
             pids = leftovers(record)
+
         if not pids:
             return
 

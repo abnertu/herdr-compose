@@ -33,6 +33,7 @@ class PluginCase(IsolatedCase):
         )
         if check:
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
         return result
 
     def create(self, branch, *options):
@@ -41,6 +42,7 @@ class PluginCase(IsolatedCase):
         result = json.loads(out.stdout)["result"]
         path = Path(result["worktree"]["path"]).resolve()
         self.trees.append(path)
+
         return result["workspace"]["workspace_id"], result["root_pane"]["pane_id"], path
 
     def wait_for_command(self, event):
@@ -51,6 +53,7 @@ class PluginCase(IsolatedCase):
             ended = [log for log in logs if log.get("event") == event and log.get("finished_unix_ms")]
             for log in ended:
                 self.assertEqual(log["exit_code"], 0, log)
+
             return ended
 
         wait_for(finished, message=f"no {event} hook finished")
@@ -59,6 +62,7 @@ class PluginCase(IsolatedCase):
         """The answer of the backend of a worktree, without starting anything."""
         if self.pcw("pc", "process", "list", cwd=tree).returncode:
             return None
+
         return fetch(self.ports(self.environment(tree).stdout)[1])
 
 
@@ -116,6 +120,7 @@ class OutlivesPane(PluginCase):
         if WINDOWS:
             up = f"& '{sys.executable}' '{PCW}' up"
             return f"$PID | Out-File -Encoding utf8 '{shell}'; {up}; New-Item '{ready}'"
+
         return f"echo $$ > {shell}; {PCW} up; touch {ready}"
 
 
@@ -129,6 +134,7 @@ class DevTab(PluginCase):
                     found.append((entry / "cmdline").read_bytes().decode().split("\0")[:-1])
             except OSError:
                 pass
+
         return [[Path(command[0]).name, *command[1:]] for command in found if command]
 
     def test_the_tab_shows_neovim_and_the_services(self):
