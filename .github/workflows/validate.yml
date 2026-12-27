@@ -9,6 +9,18 @@ permissions:
   contents: read
 
 jobs:
+  check_files:
+    name: Check File Layout and Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check Out Repository
+        uses: actions/checkout@v5
+      - name: Install Nix
+        uses: cachix/install-nix-action@b85815f71a6de0ddee80b8a80a98d43f4bcc66c7 # v31
+      - name: Check Files
+        run: scripts/check-files.sh
+
   test_linux:
     name: Test on Linux
     runs-on: ubuntu-latest

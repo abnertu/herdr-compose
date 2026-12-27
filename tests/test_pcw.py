@@ -44,10 +44,10 @@ class ParallelWorktrees(IsolatedCase):
     def test_each_worktree_has_its_own_services(self):
         trees = [self.worktree("a"), self.worktree("b")]
         results = [self.finish(p) for p in [self.start("up", cwd=tree) for tree in trees]]
-        for tree, result in zip(trees, results):
+        for tree, result in zip(trees, results, strict=True):
             self.assertEqual(result.returncode, 0, result.stderr)
             ports = self.ports(result.stdout)
-            for port, service in zip(ports, ["frontend", "backend"]):
+            for port, service in zip(ports, ["frontend", "backend"], strict=False):
                 answer = fetch(port)
                 self.assertEqual((answer["service"], answer["worktree"]), (service, str(tree)))
 

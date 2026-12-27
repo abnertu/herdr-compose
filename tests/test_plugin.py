@@ -73,7 +73,7 @@ class Autostart(PluginCase):
         self.assertEqual(wait_for(lambda: self.backend(tree))["worktree"], str(tree))
 
     def test_nothing_starts_without_the_setting(self):
-        _, _, tree = self.create("a")
+        self.create("a")
         self.wait_for_command("worktree.created")
         tabs = json.loads(self.herdr("tab", "list").stdout)["result"]["tabs"]
         self.assertNotIn("services", [tab["label"] for tab in tabs])
@@ -82,7 +82,7 @@ class Autostart(PluginCase):
 @unittest.skipIf(WINDOWS, "Windows cannot remove a worktree while its services run")
 class RemoveCleansUp(PluginCase):
     def test_services_stop_with_the_worktree(self):
-        workspace, pane, tree = self.create("a")
+        workspace, _, tree = self.create("a")
         ports = self.up(tree)
         pids = [fetch(port)["pid"] for port in ports[:2]]
         self.herdr("worktree", "remove", "--workspace", workspace, "--force")

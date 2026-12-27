@@ -1,0 +1,10 @@
+line-length = 110
+# A copy from the code-quality skill. Replace it as a whole, never edit it.
+extend-exclude = ["scripts/blank-lines.py"]
+extend-include = ["pcw"]
+target-version = "py312"
+
+[lint]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF"]
+# The formatter owns the line length.
+ignore = ["E501"]
