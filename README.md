@@ -18,7 +18,7 @@ Requirements:
 
 - Linux or Windows.
 - [Python](https://www.python.org/) 3.12 or later.
-- [Process Compose](https://f1bonacc1.github.io/process-compose/installation/). The tests use 1.124.0.
+- [Process Compose](https://f1bonacc1.github.io/process-compose/installation/). The tests use 1.130.0.
 - Optional: [Herdr](https://herdr.dev/tui/docs/install/) 0.9 or later, for the plugin. The tests use 0.9.5.
 - Optional: [Neovim](https://neovim.io/), for the development tab of the plugin.
 

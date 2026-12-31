@@ -37,11 +37,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/nvim"
           cd "$RUNNER_TEMP/bin"
           curl -fsSLo herdr https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64
-          curl -fsSLo process-compose.tar.gz https://github.com/F1bonacc1/process-compose/releases/download/v1.124.0/process-compose_linux_amd64.tar.gz
+          curl -fsSLo process-compose.tar.gz https://github.com/F1bonacc1/process-compose/releases/download/v1.130.0/process-compose_linux_amd64.tar.gz
           curl -fsSLo nvim.tar.gz https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-linux-x86_64.tar.gz
           sha256sum --check <<'SUMS'
           14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d  herdr
-          487ce011d5324b4578d3ec1860aaa1dd3a95bd4b2b433e03791f73a23d215fd3  process-compose.tar.gz
+          b95b4f5285824252dbc57bad847d44c87abf9e14e2d5f8eb4e530d526c792504  process-compose.tar.gz
           c5729f72f4e1928b5a986237f6b9e0751471724734389c3d6110dab857a805a0  nvim.tar.gz
           SUMS
           chmod +x herdr
@@ -71,7 +71,7 @@ jobs:
 
           $archives = @{
               'https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-windows-x86_64.zip' = 'd2c6c9c971c43a0bfdde8c692a9a1a7a45c3e4807cd01ae45662b4734fac1cbf'
-              'https://github.com/F1bonacc1/process-compose/releases/download/v1.124.0/process-compose_windows_amd64.zip' = 'a77d51dcb34e3e8d2b88af372ada7ca8a62cb87f0c6af0f78834c0fd6c95e2a7'
+              'https://github.com/F1bonacc1/process-compose/releases/download/v1.130.0/process-compose_windows_amd64.zip' = '295ff33e891c010c7236e45939df8a53e3acda6f46017a9e1f44ac6ccbebe34e'
               'https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-win64.zip' = '9d740f043722c2c400d36d8ca3fd2e56b8b4438c2dc52e4070111a91194537b8'
           }
 
