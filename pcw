@@ -10,11 +10,12 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 # The install directory can be read-only or owned by a package manager.
 sys.dont_write_bytecode = True
 
-from pcwlib import Failure  # noqa: E402
+from pcwlib import Failure, Record  # noqa: E402
 
 if sys.platform == "win32":
     from pcwlib import windows as host
@@ -40,7 +41,7 @@ FOREIGN_SETTINGS = [
 ]
 
 
-def capture(command, **options):
+def capture(command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
     """Run a command and keep its output. The tools write UTF-8 on each system."""
     return subprocess.run(command, capture_output=True, encoding="utf-8", **options)
 
@@ -48,33 +49,33 @@ def capture(command, **options):
 # Records
 
 
-def state_dir():
+def state_dir() -> Path:
     path = host.state_home() / "pcw"
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     return path
 
 
-def instance_id(worktree):
+def instance_id(worktree: Path) -> str:
     return hashlib.sha256(os.fsencode(worktree)).hexdigest()[:16]
 
 
-def record_file(worktree):
+def record_file(worktree: Path) -> Path:
     return state_dir() / f"{instance_id(worktree)}.json"
 
 
-def log_file(record):
+def log_file(record: Record) -> Path:
     return state_dir() / f"{record['id']}.log"
 
 
-def lock(name):
+def lock(name: str) -> contextlib.AbstractContextManager[None]:
     return host.locked(state_dir() / f"{name}.lock")
 
 
-def read_record(worktree):
+def read_record(worktree: Path) -> Record | None:
     """The record of the worktree, or None. The caller holds the registry lock."""
     try:
-        record = json.loads(record_file(worktree).read_text())
+        record: Record = json.loads(record_file(worktree).read_text())
     except FileNotFoundError:
         return None
 
@@ -84,17 +85,17 @@ def read_record(worktree):
     return record
 
 
-def read_records():
+def read_records() -> list[Record]:
     """All records. The caller holds the registry lock."""
     return [json.loads(file.read_text()) for file in state_dir().glob("*.json")]
 
 
-def load(worktree):
+def load(worktree: Path) -> Record | None:
     with lock("registry"):
         return read_record(worktree)
 
 
-def find_block(used):
+def find_block(used: set[int]) -> int:
     """The index of a block whose ports are all free."""
     for block, port in enumerate(range(PORTS.start, PORTS.stop, BLOCK)):
         needed = [*range(port, port + BLOCK), *host.api_ports(block)]
@@ -104,15 +105,15 @@ def find_block(used):
     raise Failure("no free block of ports; run `pcw prune`")
 
 
-def allocate(worktree):
+def allocate(worktree: Path) -> Record:
     """Return the record of the worktree. Make it if necessary."""
     with lock("registry"):
-        if record := read_record(worktree):
-            return record
+        if existing := read_record(worktree):
+            return existing
 
         block = find_block({record["port"] for record in read_records()})
         instance = instance_id(worktree)
-        record = {
+        record: Record = {
             "id": instance,
             "path": str(worktree),
             "port": PORTS.start + block * BLOCK,
@@ -127,11 +128,11 @@ def allocate(worktree):
         return record
 
 
-def ports(record):
+def ports(record: Record) -> dict[str, str]:
     return {f"PCW_PORT_{n}": str(record["port"] + n) for n in range(BLOCK)}
 
 
-def environment(record):
+def environment(record: Record) -> dict[str, str]:
     env = {key: value for key, value in os.environ.items() if key not in FOREIGN_SETTINGS}
     env.update(ports(record) | host.client_settings(record))
 
@@ -147,12 +148,12 @@ def environment(record):
 # Instances
 
 
-def is_current(record):
+def is_current(record: Record) -> bool:
     """True if the instance runs, and runs for the worktree that is there now."""
     return host.is_running(record) and not host.is_abandoned(record, state_dir())
 
 
-def client(record, *args, timeout=30):
+def client(record: Record, *args: str, timeout: float = 30) -> subprocess.CompletedProcess[str]:
     return capture(
         ["process-compose", *args],
         env=environment(record),
@@ -161,9 +162,9 @@ def client(record, *args, timeout=30):
     )
 
 
-def project_files(root):
+def project_files(root: Path) -> list[str]:
     """The options that select the project. Without them, 1.124 prefers compose.yaml."""
-    files = []
+    files: list[str] = []
     for names in (CONFIG_NAMES, OVERRIDE_NAMES):
         if found := next((name for name in names if (root / name).is_file()), None):
             files += ["-f", found]
@@ -173,7 +174,7 @@ def project_files(root):
     return files
 
 
-def start(record, files):
+def start(record: Record, files: list[str]) -> None:
     host.reap(record)
     # Without --keep-project, the daemon ends with its last process, and the
     # reason for a failure is lost.
@@ -185,7 +186,7 @@ def start(record, files):
         raise Failure(f"{failure}\nThe log is {log}") from failure
 
 
-def blockers(record):
+def blockers(record: Record) -> dict[str, str] | None:
     """Why each process is not ready, by name, or None if the instance does not answer."""
     try:
         result = client(record, "process", "list", "-o", "json")
@@ -195,8 +196,9 @@ def blockers(record):
     if result.returncode:
         return None
 
-    found = {}
-    for process in json.loads(result.stdout) or []:
+    found: dict[str, str] = {}
+    processes: list[dict[str, Any]] = json.loads(result.stdout) or []
+    for process in processes:
         status = process["status"]
         if status in ("Disabled", "Foreground", "Scheduled"):
             continue
@@ -212,14 +214,14 @@ def blockers(record):
     return found
 
 
-def is_final(reason):
+def is_final(reason: str) -> bool:
     return reason.startswith(("Completed", "Error", "Skipped"))
 
 
-def wait_until_ready(record, timeout):
+def wait_until_ready(record: Record, timeout: float) -> None:
     now = time.monotonic()
     deadline = now + timeout
-    failed_since = {}
+    failed_since: dict[str, float] = {}
 
     while True:
         waiting = blockers(record)
@@ -247,7 +249,7 @@ def wait_until_ready(record, timeout):
         time.sleep(0.2)
 
 
-def stop(worktree):
+def stop(worktree: Path) -> bool:
     with lock(instance_id(worktree)):
         record = load(worktree)
         if not record:
@@ -271,7 +273,7 @@ def stop(worktree):
 # Commands
 
 
-def current_worktree():
+def current_worktree() -> Path:
     result = capture(["git", "rev-parse", "--show-toplevel"])
     if result.returncode:
         raise Failure("the current directory is not in a Git worktree")
@@ -279,7 +281,7 @@ def current_worktree():
     return Path(result.stdout.rstrip("\n")).resolve()
 
 
-def command_up(args):
+def command_up(args: argparse.Namespace) -> None:
     worktree = current_worktree()
     files = project_files(worktree)
     with lock(instance_id(worktree)):
@@ -292,13 +294,13 @@ def command_up(args):
         print(f"{name}={value}")
 
 
-def command_down(args):
+def command_down(args: argparse.Namespace) -> None:
     worktree = args.worktree.resolve() if args.worktree else current_worktree()
     if not stop(worktree):
         print(f"pcw: {worktree} has no instance", file=sys.stderr)
 
 
-def command_run(args):
+def command_run(args: argparse.Namespace) -> None:
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command:
         raise Failure("give a command: pcw run -- CMD")
@@ -306,7 +308,7 @@ def command_run(args):
     host.execute(command, environment(allocate(current_worktree())))
 
 
-def command_pc(args):
+def command_pc(args: argparse.Namespace) -> None:
     # These forms would start a second instance.
     if not args.arguments or args.arguments[0] in ("up", "run") or args.arguments[0].startswith("-"):
         raise Failure("give a client command, such as `pcw pc process list`")
@@ -318,7 +320,7 @@ def command_pc(args):
     host.execute(["process-compose", *args.arguments], environment(record))
 
 
-def command_prune(args):
+def command_prune(args: argparse.Namespace) -> None:
     with lock("registry"):
         records = read_records()
 
@@ -330,7 +332,7 @@ def command_prune(args):
 # Herdr plugin
 
 
-def herdr(*args):
+def herdr(*args: str) -> Any:
     result = capture([os.environ.get("HERDR_BIN_PATH", "herdr"), *args])
     if result.returncode:
         raise Failure(f"herdr {' '.join(args)}: {result.stderr.strip() or result.stdout.strip()}")
@@ -338,7 +340,7 @@ def herdr(*args):
     return json.loads(result.stdout)["result"] if result.stdout.strip() else {}
 
 
-def open_tab(workspace, worktree, label, command, *options):
+def open_tab(workspace: str, worktree: str, label: str, command: str, *options: str) -> str:
     tab = herdr("tab", "create", "--workspace", workspace, "--cwd", worktree, "--label", label, *options)
     pane = tab["root_pane"]["pane_id"]
     herdr("pane", "run", pane, command)
@@ -346,10 +348,11 @@ def open_tab(workspace, worktree, label, command, *options):
     return pane
 
 
-def show_development_tab():
+def show_development_tab() -> None:
     """Open a tab with Neovim on the left and the services on the right."""
-    context = json.loads(os.environ["HERDR_PLUGIN_CONTEXT_JSON"])
-    worktree = (context.get("worktree") or {}).get("checkout_path") or context["workspace_cwd"]
+    context: dict[str, Any] = json.loads(os.environ["HERDR_PLUGIN_CONTEXT_JSON"])
+    selected: dict[str, Any] = context.get("worktree") or {}
+    worktree: str = selected.get("checkout_path") or context["workspace_cwd"]
     pane = open_tab(context["workspace_id"], worktree, "dev", "nvim", "--focus")
 
     # A split to the bottom is too low for the process list of the TUI.
@@ -358,7 +361,7 @@ def show_development_tab():
     herdr("pane", "run", split["pane"]["pane_id"], show_services)
 
 
-def start_new_worktree(data):
+def start_new_worktree(data: Any) -> None:
     # Only the local config counts: a branch cannot change it.
     worktree = data["worktree"]["path"]
     setting = capture(["git", "-C", worktree, "config", "--local", "--type=bool", "pcw.autostart"])
@@ -367,7 +370,7 @@ def start_new_worktree(data):
         open_tab(workspace, worktree, "services", host.pane_command(SCRIPT, "up"), "--no-focus")
 
 
-def command_herdr(args):
+def command_herdr(args: argparse.Namespace) -> None:
     if args.event == "dev":
         show_development_tab()
         return
@@ -379,7 +382,7 @@ def command_herdr(args):
         stop(Path(data["worktree"]["path"]).resolve())
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(prog="pcw", description=__doc__)
     commands = parser.add_subparsers(required=True, metavar="COMMAND")
 
@@ -395,7 +398,11 @@ def main():
     run.add_argument("command", nargs=argparse.REMAINDER, metavar="-- CMD")
     run.set_defaults(action=command_run)
 
-    pc = commands.add_parser("pc", help="run a Process Compose client command", add_help=False)
+    pc = commands.add_parser(
+        "pc",
+        help="run a Process Compose client command",
+        add_help=False,
+    )
     pc.add_argument("arguments", nargs=argparse.REMAINDER, metavar="ARGS")
     pc.set_defaults(action=command_pc)
 

@@ -12,9 +12,14 @@ import socket
 import subprocess
 import sys
 import time
+from collections.abc import Callable, Generator
 from pathlib import Path
+from typing import Any, NoReturn
 
-from pcwlib import Failure, job
+from pcwlib import Failure, Record, job
+
+# The type check reads this file for Windows only.
+assert sys.platform == "win32"
 
 FIRST_API_PORT = 27000
 START_TIMEOUT = 30
@@ -23,16 +28,16 @@ START_TIMEOUT = 30
 # Files
 
 
-def state_home():
+def state_home() -> Path:
     return Path(os.environ["LOCALAPPDATA"])
 
 
-def config_home():
+def config_home() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME") or os.environ["LOCALAPPDATA"])
 
 
 @contextlib.contextmanager
-def locked(path):
+def locked(path: Path) -> Generator[None]:
     with path.open("w") as file:
         while True:
             # LK_LOCK gives up after 10 seconds.
@@ -47,7 +52,7 @@ def locked(path):
             msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
 
 
-def remove(path):
+def remove(path: Path) -> None:
     """Delete a file. A process that just ended can hold it for a moment."""
     deadline = time.monotonic() + 5
     while True:
@@ -64,7 +69,7 @@ def remove(path):
 # Ports and the API
 
 
-def is_free(port):
+def is_free(port: int) -> bool:
     """True if no program listens on the port, on any local address."""
     with socket.socket(socket.AF_INET6) as probe:
         # SO_REUSEADDR would let the bind succeed over a live listener.
@@ -77,12 +82,12 @@ def is_free(port):
             return False
 
 
-def api_ports(block):
+def api_ports(block: int) -> list[int]:
     """The ports that the API of a block needs, outside the ports of the project."""
     return [FIRST_API_PORT + block]
 
 
-def create_endpoint(state, instance, block):
+def create_endpoint(state: Path, instance: str, block: int) -> dict[str, Any]:
     # Other users of the host can reach a loopback port, so the API needs a token.
     token = state / f"{instance}.token"
     token.write_text(secrets.token_urlsafe(32))
@@ -90,7 +95,7 @@ def create_endpoint(state, instance, block):
     return {"port": api_ports(block)[0], "token": str(token)}
 
 
-def client_settings(record):
+def client_settings(record: Record) -> dict[str, str]:
     return {
         "PC_ADDRESS": "127.0.0.1",
         "PC_PORT_NUM": str(record["endpoint"]["port"]),
@@ -101,21 +106,21 @@ def client_settings(record):
 # The daemon
 
 
-def job_name(record):
+def job_name(record: Record) -> str:
     # All users share these names, but the token path differs for each user.
     user_and_instance = hashlib.sha256(record["endpoint"]["token"].encode()).hexdigest()[:16]
     return rf"Global\pcw-{user_and_instance}"
 
 
-def identity_file(record, state):
+def identity_file(record: Record, state: Path) -> Path:
     return state / f"{record['id']}.worktree"
 
 
-def output_file(record, state):
+def output_file(record: Record, state: Path) -> Path:
     return state / f"{record['id']}.out"
 
 
-def worktree_identity(record):
+def worktree_identity(record: Record) -> str | None:
     """The file ID of .git, or None.
 
     Windows keeps the directory of a removed worktree while a service runs in it,
@@ -127,7 +132,7 @@ def worktree_identity(record):
         return None
 
 
-def start(record, command, env, state):
+def start(record: Record, command: list[str], env: dict[str, str], state: Path) -> None:
     """Start Process Compose in the background. Return when it answers."""
     port = record["endpoint"]["port"]
     # The listener of a daemon that just ended can stay for a moment. is_free() is
@@ -159,7 +164,7 @@ def start(record, command, env, state):
         raise Failure(f"Process Compose did not start:\n{text.strip()}")
 
 
-def wait_until(condition, patience):
+def wait_until(condition: Callable[[], bool], patience: float) -> bool:
     """Return False if the condition stays false for this many seconds."""
     deadline = time.monotonic() + patience
     while not condition():
@@ -171,7 +176,7 @@ def wait_until(condition, patience):
     return True
 
 
-def answers(port):
+def answers(port: int) -> bool:
     with contextlib.suppress(OSError):
         socket.create_connection(("127.0.0.1", port), timeout=1).close()
         return True
@@ -179,11 +184,11 @@ def answers(port):
     return False
 
 
-def is_running(record):
+def is_running(record: Record) -> bool:
     return job.exists(job_name(record))
 
 
-def is_abandoned(record, state):
+def is_abandoned(record: Record, state: Path) -> bool:
     """True if the worktree is gone, or if a new one replaced it at the same path."""
     identity = worktree_identity(record)
     if identity is None:
@@ -192,13 +197,13 @@ def is_abandoned(record, state):
     return is_running(record) and identity != identity_file(record, state).read_text()
 
 
-def reap(record):
+def reap(record: Record) -> None:
     """Stop every process of the instance, also without a daemon."""
     if not job.terminate(job_name(record), patience=10):
         raise Failure(f"some processes in the job {job_name(record)} do not stop")
 
 
-def forget(record, state):
+def forget(record: Record, state: Path) -> None:
     """Delete the files that this module made for the instance."""
     for file in (
         Path(record["endpoint"]["token"]),
@@ -211,7 +216,7 @@ def forget(record, state):
 # Commands
 
 
-def find_program(name, env):
+def find_program(name: str, env: dict[str, str]) -> str:
     # CreateProcess finds only .exe files, but many tools, such as npm, are .cmd files.
     program = shutil.which(name, path=env.get("PATH"))
     if not program:
@@ -220,7 +225,7 @@ def find_program(name, env):
     return program
 
 
-def execute(command, env):
+def execute(command: list[str], env: dict[str, str]) -> NoReturn:
     """Run the command and exit with its status. Windows cannot replace a process."""
     program = find_program(command[0], env)
 
@@ -229,7 +234,7 @@ def execute(command, env):
     sys.exit(subprocess.run([program, *command[1:]], env=env).returncode)
 
 
-def pane_command(script, *args):
+def pane_command(script: Path, *args: str) -> str:
     """The text that runs pcw in a Herdr pane, which needs PowerShell as its shell."""
     words = [sys.executable, str(script), *args]
 

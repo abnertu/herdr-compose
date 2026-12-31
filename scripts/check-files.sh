@@ -1,10 +1,11 @@
 #!/usr/bin/env nix-shell
 #!nix-shell -i bash --pure
 #!nix-shell -I nixpkgs=https://github.com/NixOS/nixpkgs/archive/7dcdd87373d72e7a2173e4db02e20d3d7f495cfd.tar.gz
-#!nix-shell -p actionlint git python3 ruff rumdl shellcheck shfmt taplo yamlfmt yamllint
+#!nix-shell -p actionlint git jq pyright python3 ruff rumdl shellcheck shfmt taplo yamlfmt yamllint
 # shellcheck shell=bash
 #
-# Check the layout and the lint findings of each tracked file. The header pins each tool.
+# Check the layout, the lint findings and the types of each tracked file. The
+# header pins each tool.
 #
 # Usage: scripts/check-files.sh [--fix]
 #
@@ -29,6 +30,7 @@ files '*.md' && markdown=("${FILES[@]}")
 files '*.sh' && shell=("${FILES[@]}")
 files '*.yml' '*.yaml' .yamlfmt && yaml=("${FILES[@]}")
 files '*.toml' && toml=("${FILES[@]}")
+files '*.json' && json=("${FILES[@]}")
 blank_lines=(python3 scripts/blank-lines.py)
 
 if [[ ${1:-} == --fix ]]; then
@@ -39,6 +41,12 @@ if [[ ${1:-} == --fix ]]; then
   shfmt --write "${shell[@]}"
   yamlfmt "${yaml[@]}"
   taplo fmt "${toml[@]}"
+
+  for file in "${json[@]}"; do
+    formatted=$(jq . "$file")
+    printf '%s\n' "$formatted" >"$file"
+  done
+
   exit
 elif (($#)); then
   echo "usage: scripts/check-files.sh [--fix]" >&2
@@ -56,6 +64,9 @@ run() {
 run ruff format --no-cache --check "${python[@]}"
 run ruff check --no-cache "${python[@]}"
 run "${blank_lines[@]}" "${python[@]}"
+# pyrightconfig.json names the files. One run reads the code of one system.
+run pyright --pythonplatform Linux
+run pyright --pythonplatform Windows
 run rumdl fmt --no-cache --check "${markdown[@]}"
 # This also checks each relative link and its anchor (MD057 and MD051).
 run rumdl check --no-cache "${markdown[@]}"
@@ -66,5 +77,10 @@ run yamllint --strict "${yaml[@]}"
 run actionlint
 run taplo fmt --check "${toml[@]}"
 run taplo lint "${toml[@]}"
+
+for file in "${json[@]}"; do
+  echo "== jq $file"
+  diff "$file" <(jq . "$file") || failed=1
+done
 
 exit "$failed"

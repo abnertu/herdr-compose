@@ -1,3 +1,4 @@
+# pyright: standard
 """An isolated home, a Git repo with the fixture project, and its worktrees."""
 
 import json

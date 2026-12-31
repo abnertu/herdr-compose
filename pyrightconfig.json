@@ -1,0 +1,13 @@
+{
+  "include": [
+    "pcw",
+    "pcwlib",
+    "scripts",
+    "tests"
+  ],
+  "exclude": [
+    "scripts/blank-lines.py"
+  ],
+  "typeCheckingMode": "strict",
+  "pythonVersion": "3.12"
+}

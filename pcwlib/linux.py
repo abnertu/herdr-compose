@@ -10,10 +10,16 @@ import socket
 import stat
 import struct
 import subprocess
+import sys
 import time
+from collections.abc import Generator
 from pathlib import Path
+from typing import Any, NoReturn
 
-from pcwlib import Failure
+from pcwlib import Failure, Record
+
+# The type check reads this file for Linux only.
+assert sys.platform != "win32"
 
 SOCKET_LIMIT = 107
 
@@ -21,29 +27,29 @@ SOCKET_LIMIT = 107
 # Files
 
 
-def state_home():
+def state_home() -> Path:
     return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
 
 
-def config_home():
+def config_home() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 
 
 @contextlib.contextmanager
-def locked(path):
+def locked(path: Path) -> Generator[None]:
     with path.open("w") as file:
         fcntl.flock(file, fcntl.LOCK_EX)
         yield
 
 
-def remove(path):
+def remove(path: Path) -> None:
     path.unlink(missing_ok=True)
 
 
 # Ports and the API
 
 
-def is_free(port):
+def is_free(port: int) -> bool:
     """True if no program listens on the port, on any local address."""
     try:
         with socket.socket(socket.AF_INET6) as probe:
@@ -65,12 +71,12 @@ def is_free(port):
             return False
 
 
-def api_ports(block):
+def api_ports(block: int) -> list[int]:
     """The ports that the API of a block needs. A Unix socket needs none."""
     return []
 
 
-def create_endpoint(state, instance, block):
+def create_endpoint(state: Path, instance: str, block: int) -> dict[str, Any]:
     path = socket_dir() / f"{instance}.sock"
     make_private(path.parent)
     if len(os.fsencode(path)) > SOCKET_LIMIT:
@@ -79,18 +85,18 @@ def create_endpoint(state, instance, block):
     return {"socket": str(path)}
 
 
-def client_settings(record):
+def client_settings(record: Record) -> dict[str, str]:
     return {"PC_SOCKET_PATH": record["endpoint"]["socket"]}
 
 
-def socket_dir():
+def socket_dir() -> Path:
     if runtime := os.environ.get("XDG_RUNTIME_DIR"):
         return Path(runtime) / "pcw"
 
     return Path(f"/tmp/pcw-{os.getuid()}")
 
 
-def make_private(path):
+def make_private(path: Path) -> None:
     path.mkdir(mode=0o700, exist_ok=True)
     info = path.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
@@ -100,7 +106,7 @@ def make_private(path):
 # The daemon
 
 
-def start(record, command, env, state):
+def start(record: Record, command: list[str], env: dict[str, str], state: Path) -> None:
     """Start Process Compose in the background. Return when it answers."""
     # XDG_RUNTIME_DIR is empty after a new login, so check the directory each time.
     make_private(Path(record["endpoint"]["socket"]).parent)
@@ -118,7 +124,7 @@ def start(record, command, env, state):
         raise Failure(f"Process Compose did not start:\n{result.stderr.strip()}")
 
 
-def daemon(record):
+def daemon(record: Record) -> int | None:
     """The PID of the daemon that answers on the socket, or None."""
     with socket.socket(socket.AF_UNIX) as client:
         try:
@@ -131,11 +137,11 @@ def daemon(record):
         return struct.unpack("3i", peer)[0]
 
 
-def is_running(record):
+def is_running(record: Record) -> bool:
     return daemon(record) is not None
 
 
-def is_abandoned(record, state):
+def is_abandoned(record: Record, state: Path) -> bool:
     """True if the worktree is gone, or if a new one replaced it at the same path."""
     try:
         now = os.stat(record["path"])
@@ -152,10 +158,10 @@ def is_abandoned(record, state):
         return False
 
 
-def leftovers(record):
+def leftovers(record: Record) -> list[int]:
     """Processes that descend from a daemon of this instance."""
     mark = f"PCW_INSTANCE={record['id']}".encode()
-    found = []
+    found: list[int] = []
 
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit() or int(entry.name) == os.getpid():
@@ -169,8 +175,9 @@ def leftovers(record):
     return found
 
 
-def reap(record):
+def reap(record: Record) -> None:
     """Stop every process of the instance, also without a daemon."""
+    pids: list[int] = []
     for number, patience in [(signal.SIGTERM, 5), (signal.SIGKILL, 5)]:
         deadline = time.monotonic() + patience
         pids = leftovers(record)
@@ -189,7 +196,7 @@ def reap(record):
     raise Failure(f"these processes do not stop: {pids}")
 
 
-def forget(record, state):
+def forget(record: Record, state: Path) -> None:
     """Delete the files that this module made for the instance."""
     remove(Path(record["endpoint"]["socket"]))
 
@@ -197,7 +204,7 @@ def forget(record, state):
 # Commands
 
 
-def execute(command, env):
+def execute(command: list[str], env: dict[str, str]) -> NoReturn:
     """Replace pcw by the command."""
     try:
         os.execvpe(command[0], command, env)
@@ -205,6 +212,6 @@ def execute(command, env):
         raise Failure(f"{command[0]}: {error.strerror}") from error
 
 
-def pane_command(script, *args):
+def pane_command(script: Path, *args: str) -> str:
     """The text that runs pcw in the shell of a Herdr pane."""
     return shlex.join([str(script), *args])

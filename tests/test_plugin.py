@@ -1,3 +1,5 @@
+# pyright: standard, reportOptionalSubscript=false
+# `fetch` gives None for a service that does not answer. The TypeError of a subscript then fails the test.
 import json
 import os
 import subprocess

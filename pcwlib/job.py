@@ -14,6 +14,10 @@ import subprocess
 import sys
 import time
 from ctypes import wintypes
+from typing import Any
+
+# The type check reads this file for Windows only.
+assert sys.platform == "win32"
 
 QUERY = 0x0004
 TERMINATE = 0x0008
@@ -60,7 +64,7 @@ class Accounting(ctypes.Structure):
     ]
 
 
-def declare(name, result, *arguments):
+def declare(name: str, result: Any, *arguments: Any) -> Any:
     """A kernel32 function with its types. ctypes would cut a handle to 32 bits."""
     function = getattr(ctypes.WinDLL("kernel32", use_last_error=True), name)
     function.restype = result
@@ -82,14 +86,14 @@ current_process = declare("GetCurrentProcess", HANDLE)
 close_handle = declare("CloseHandle", BOOL, HANDLE)
 
 
-def check(result):
+def check(result: Any) -> Any:
     if not result:
         raise ctypes.WinError(ctypes.get_last_error())
 
     return result
 
 
-def exists(name):
+def exists(name: str) -> bool:
     job = open_job(QUERY, False, name)
     if job:
         close_handle(job)
@@ -97,7 +101,7 @@ def exists(name):
     return bool(job)
 
 
-def active_processes(job):
+def active_processes(job: Any) -> int:
     info = Accounting()
     size = ctypes.sizeof(info)
     check(query_information(job, BASIC_ACCOUNTING_INFORMATION, ctypes.byref(info), size, None))
@@ -105,7 +109,7 @@ def active_processes(job):
     return info.ActiveProcesses
 
 
-def terminate(name, patience):
+def terminate(name: str, patience: float) -> bool:
     """End every process in the job. Return False if some are still active."""
     job = open_job(QUERY | TERMINATE, False, name)
     if not job:
@@ -125,7 +129,7 @@ def terminate(name, patience):
         close_handle(job)
 
 
-def supervise(name, command):
+def supervise(name: str, command: list[str]) -> int:
     limits = ExtendedLimits()
     limits.BasicLimitInformation.LimitFlags = KILL_ON_JOB_CLOSE
     size = ctypes.sizeof(limits)

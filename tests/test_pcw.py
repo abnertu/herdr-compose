@@ -1,3 +1,5 @@
+# pyright: standard, reportOptionalSubscript=false
+# `fetch` gives None for a service that does not answer. The TypeError of a subscript then fails the test.
 import json
 import os
 import signal
@@ -223,7 +225,7 @@ class StaleInstance(IsolatedCase):
 
     def kill(self, pid):
         # On Windows, each signal except the console events ends the process at once.
-        os.kill(pid, signal.SIGTERM if WINDOWS else signal.SIGKILL)
+        os.kill(pid, signal.SIGTERM if sys.platform == "win32" else signal.SIGKILL)
 
     def ancestor(self, pid, name):
         table = processes()
