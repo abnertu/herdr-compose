@@ -126,6 +126,8 @@ def allocate(worktree: Path) -> Record:
             "id": instance,
             "path": str(worktree),
             "port": PORTS.start + block * BLOCK,
+            # Each caller takes the endpoint from the record and never computes it again:
+            # XDG_RUNTIME_DIR can differ between the callers of one instance.
             "endpoint": host.create_endpoint(state_dir(), instance, block),
         }
 
@@ -380,6 +382,8 @@ def start_new_worktree(data: Any) -> None:
 
 
 def command_herdr(args: argparse.Namespace) -> None:
+    # Herdr runs a plugin command in the plugin root. So the worktree path comes
+    # from the event or the context JSON, never from the current directory.
     if args.event == "dev":
         show_development_tab()
         return

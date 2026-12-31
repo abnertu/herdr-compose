@@ -1,5 +1,7 @@
 # AGENTS Instructions
 
+herdr-compose gives each Git worktree its own Process Compose instance and its own ports, through the command `pcw` and a Herdr plugin. Developers and their coding agents run it on their own machines.
+
 ## Ownership
 
 | Task | Owner |
@@ -15,8 +17,6 @@
 - Keep the code that depends on the operating system in `pcwlib`. `linux.py` and `windows.py` offer the same functions.
 - Keep all other worktree logic in `pcw`. Put only commands in `herdr-plugin.toml`.
 - Select the instance from the current directory alone. Do not add an option or environment variable that selects it for `up`, `run` or `pc`.
-- Take the API endpoint from the record. Do not compute it again: `XDG_RUNTIME_DIR` can differ between callers of one instance.
-- Herdr runs plugin commands in the plugin root. In `pcw herdr`, read the worktree path from the event or context JSON, not from the current directory.
 - Support Linux and Windows. Do not add code for other platforms.
 - Make the API private to the user: a Unix socket in a private directory on Linux, and a loopback port with a token on Windows.
 - Run project code automatically only after the user opts in through the local Git config. Never read such a setting from a tracked file: a branch could then turn it on.
@@ -45,10 +45,12 @@
 ## Validation
 
 - Load the `code-quality` skill before you change code.
-- For each change, run `scripts/check-files.sh`. It checks the format and the lint findings of each language. CI runs it too.
+- For each change, run `scripts/check-files.sh`. It checks the format, the lint findings and the types of each language, and the generated reference. CI runs it too.
 - Run `scripts/check-files.sh --fix` to format the files and to apply the safe lint fixes.
 - Take the development tools from the nixpkgs revision in the header of that script. `pcw` and its users need neither Nix nor these tools.
 - When you add a file in a new language, add its formatter and its linter to `scripts/check-files.sh`.
+- Keep `pcw`, `pcwlib` and `scripts` under pyright strict. Start each test file with `# pyright: standard`.
+- Run `python3 scripts/generate-reference.py` after you change a command, an option or a help text of `pcw`. `scripts/check-files.sh` fails while `docs/reference/cli.md` is stale.
 - For a code change, run `python3 -m unittest`. It needs `herdr`, `process-compose` and `nvim` on `PATH`.
 - Also wait for the Windows job of `Validate` on a branch, because a Linux host cannot run `pcwlib/windows.py`.
 - For a docs change, run each changed command from a new clone, with a temporary `HOME`.
@@ -85,11 +87,17 @@
 ## Docs
 
 - Keep each doc concise and plain. Each sentence must carry information.
-- Write only standing rules in `AGENTS.md`. A standing rule changes how an agent does later, unrelated tasks.
+- Write only general rules in `AGENTS.md`. A general rule changes how an agent does later, unrelated tasks.
 - Record a fact about one place or one failure at its source: a code comment, a test, a commit body, an ADR or an issue.
 - Generate a reference for options, commands and an API from the code. Write Markdown by hand only for content that no declaration holds. A hand-copied table goes stale.
 - Give the reason of a rule in the same list item, when an agent cannot derive it. The reason decides the cases that the rule does not name.
-- Write English docs in US English, to the [ASD-STE100](https://www.asd-ste100.org/) writing rules:
+- Start a section of rules with a lead paragraph only when its rules share one reason or one principle. State it in one to three descriptions.
+- Write no instruction in a lead. Write each rule as a list item, one rule for each item.
+- A lead must decide a case that no item names. Delete a lead for which you can name no such case.
+- State only what a reader can check in the code, a test, a measurement or a source. Describe a planned feature as planned.
+- Leave out praise words, such as `powerful` or `seamless`. Use `all`, `each` and `never` in a claim only when the code enforces it.
+- Use the word that a developer with English as a second language knows. Explain a term of the project once, at its first use.
+- Write English docs in US English. Follow these rules of [ASD-STE100](https://www.asd-ste100.org/), but not its dictionary:
   - Give one instruction in each sentence.
   - Write instructions in the imperative and in the active voice.
   - Use one word for one meaning, and one meaning for one word.
