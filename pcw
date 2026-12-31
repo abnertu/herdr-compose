@@ -39,6 +39,15 @@ FOREIGN_SETTINGS = [
     "PC_PORT_NUM",
     "PC_SOCKET_PATH",
 ]
+# The help of each command. scripts/generate-reference.py reads it too.
+COMMANDS = {
+    "up": "start the services if necessary, and wait until they are ready",
+    "down": "stop the services and release the ports",
+    "run": "run a command with the ports in its environment",
+    "pc": "run a Process Compose client command, such as `process list`, `process logs web` or `attach`",
+    "prune": "stop the services of worktrees that no longer exist",
+    "herdr": "entry point of the Herdr plugin",
+}
 
 
 def capture(command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
@@ -382,38 +391,47 @@ def command_herdr(args: argparse.Namespace) -> None:
         stop(Path(data["worktree"]["path"]).resolve())
 
 
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
+    """The commands and their help. scripts/generate-reference.py writes the reference from it."""
     parser = argparse.ArgumentParser(prog="pcw", description=__doc__)
     commands = parser.add_subparsers(required=True, metavar="COMMAND")
 
-    up = commands.add_parser("up", help="start the instance and wait until it is ready")
-    up.add_argument("--timeout", type=float, default=120, metavar="S", help="default: %(default)s")
+    up = commands.add_parser("up", help=COMMANDS["up"])
+    up.add_argument(
+        "--timeout", type=float, default=120, metavar="S", help="seconds to wait; default: %(default)s"
+    )
     up.set_defaults(action=command_up)
 
-    down = commands.add_parser("down", help="stop the instance and release its ports")
-    down.add_argument("--worktree", type=Path, metavar="PATH", help="default: the current worktree")
+    down = commands.add_parser("down", help=COMMANDS["down"])
+    down.add_argument(
+        "--worktree", type=Path, metavar="PATH", help="the worktree to stop; default: the current worktree"
+    )
     down.set_defaults(action=command_down)
 
-    run = commands.add_parser("run", help="run a command with the ports of the worktree")
+    run = commands.add_parser("run", help=COMMANDS["run"])
     run.add_argument("command", nargs=argparse.REMAINDER, metavar="-- CMD")
     run.set_defaults(action=command_run)
 
     pc = commands.add_parser(
         "pc",
-        help="run a Process Compose client command",
+        help=COMMANDS["pc"],
         add_help=False,
     )
     pc.add_argument("arguments", nargs=argparse.REMAINDER, metavar="ARGS")
     pc.set_defaults(action=command_pc)
 
-    prune = commands.add_parser("prune", help="stop the instances of removed worktrees")
+    prune = commands.add_parser("prune", help=COMMANDS["prune"])
     prune.set_defaults(action=command_prune)
 
-    plugin = commands.add_parser("herdr", help="entry point of the Herdr plugin")
+    plugin = commands.add_parser("herdr", help=COMMANDS["herdr"])
     plugin.add_argument("event", choices=["worktree.created", "worktree.removed", "dev"])
     plugin.set_defaults(action=command_herdr)
 
-    args = parser.parse_args()
+    return parser
+
+
+def main() -> None:
+    args = build_parser().parse_args()
     try:
         args.action(args)
     except Failure as failure:

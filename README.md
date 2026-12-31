@@ -103,13 +103,7 @@ Process Compose stops a service after `failure_threshold` failed probes. The def
 
 ### Commands
 
-| Command | Result |
-| --- | --- |
-| `pcw up [--timeout S]` | Start the services if necessary, and wait until they are ready. The default timeout is 120 seconds. |
-| `pcw down [--worktree PATH]` | Stop the services and release the ports. |
-| `pcw run -- CMD` | Run a command with the ports in its environment. |
-| `pcw pc ARGS` | Run a Process Compose client command, such as `process list`, `process logs web` or `attach`. |
-| `pcw prune` | Stop the services of worktrees that no longer exist. |
+The commands are `pcw up`, `down`, `run`, `pc` and `prune`. The [command reference](docs/reference/cli.md) gives each command with its options. It is generated from the code.
 
 ### Coding agents
 

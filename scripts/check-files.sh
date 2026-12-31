@@ -4,8 +4,8 @@
 #!nix-shell -p actionlint git jq pyright python3 ruff rumdl shellcheck shfmt taplo yamlfmt yamllint
 # shellcheck shell=bash
 #
-# Check the layout, the lint findings and the types of each tracked file. The
-# header pins each tool.
+# Check the layout, the lint findings and the types of each tracked file, and the
+# generated reference. The header pins each tool.
 #
 # Usage: scripts/check-files.sh [--fix]
 #
@@ -47,6 +47,7 @@ if [[ ${1:-} == --fix ]]; then
     printf '%s\n' "$formatted" >"$file"
   done
 
+  python3 scripts/generate-reference.py
   exit
 elif (($#)); then
   echo "usage: scripts/check-files.sh [--fix]" >&2
@@ -67,6 +68,7 @@ run "${blank_lines[@]}" "${python[@]}"
 # pyrightconfig.json names the files. One run reads the code of one system.
 run pyright --pythonplatform Linux
 run pyright --pythonplatform Windows
+run python3 scripts/generate-reference.py --check
 run rumdl fmt --no-cache --check "${markdown[@]}"
 # This also checks each relative link and its anchor (MD057 and MD051).
 run rumdl check --no-cache "${markdown[@]}"
