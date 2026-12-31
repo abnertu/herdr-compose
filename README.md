@@ -2,7 +2,7 @@
 
 Run separate development services for each Git worktree, so that parallel coding agents do not collide.
 
-[![Validate](https://github.com/abnertu/herdr-compose/actions/workflows/validate.yml/badge.svg)](https://github.com/abnertu/herdr-compose/actions/workflows/validate.yml)
+[![Validate](https://github.com/abnertu/herdr-compose/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/abnertu/herdr-compose/actions/workflows/validate.yml?query=branch%3Amain)
 [![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 
 ## What it does
@@ -99,7 +99,7 @@ herdr plugin link "$PWD"
 On Windows, the command of the example is `python` in place of `python3`.
 
 Each long-running service needs a readiness probe. Without one, `pcw up` fails after its timeout. A process that ends with exit status 0 needs no probe.
-Process Compose stops a service after `failure_threshold` failed probes. The default is 3, so allow for a slow start.
+Process Compose stops a service after `failure_threshold` failed probes. The default is 3, so set a higher value for a service that starts slowly.
 
 ### Commands
 
@@ -195,7 +195,7 @@ If you forget this, the removal fails, but Git no longer knows the worktree. Run
 
 The plugin needs PowerShell as the shell of new panes, which is the Herdr default.
 
-The API of each instance listens on `127.0.0.1`, on a port from 27000 to 27599. It needs a token that only `pcw` supplies.
+The API of each instance listens on `127.0.0.1`, on a port from 27000 to 27599. It needs a token. `pcw` keeps the token in a file of your user and gives it to each client command.
 
 ## Who does what
 
