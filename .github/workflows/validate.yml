@@ -21,17 +21,22 @@ jobs:
       - name: Check Files
         run: scripts/check-files.sh
 
+  # Python 3.12 is the oldest version that the README names. 3.14 is the one of Arch Linux, which runs pcw.
   test_linux:
-    name: Test on Linux
+    name: Test on Linux with Python ${{ matrix.python }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.14']
     steps:
       - name: Check Out Repository
         uses: actions/checkout@v5
       - name: Install Python
         uses: actions/setup-python@v6
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python }}
       - name: Install Tools
         run: |
           mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/nvim"
