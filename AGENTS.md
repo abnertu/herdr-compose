@@ -2,6 +2,11 @@
 
 herdr-compose gives each Git worktree its own Process Compose instance and its own ports, through the command `pcw` and a Herdr plugin. Developers and their coding agents run it on their own machines.
 
+## Scope
+
+- Build only the parts that the user named. A part is a command, an option, a package, a tool or a guide.
+- Write each part that a review finding or your own idea asks for as a question to the user. Do not build it. A project otherwise grows beyond its purpose.
+
 ## Ownership
 
 | Task | Owner |
@@ -45,6 +50,7 @@ herdr-compose gives each Git worktree its own Process Compose instance and its o
 ## Validation
 
 - Load the `code-quality` skill before you change code.
+- Prove a result on the program that the user runs, in its version. A test with another copy can pass while the program of the user fails.
 - For each change, run `scripts/check-files.sh`. It checks the format, the lint findings and the types of each language, and the generated reference. CI runs it too.
 - Run `scripts/check-files.sh --fix` to format the files and to apply the safe lint fixes.
 - Take the development tools from the nixpkgs revision in the header of that script. `pcw` and its users need neither Nix nor these tools.
